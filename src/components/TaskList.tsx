@@ -53,9 +53,8 @@ export function TaskList({ items, canCheck, empty, meId }: { items: TaskItem[]; 
     setList((l) => l.map((x) => (x.id === t.id ? { ...x, doneAt: done ? new Date().toISOString() : null, doneBy: done ? 'あなた' : null } : x)));
     start(async () => {
       const r = await call(() => toggleTaskAction(t.id, done));
-      if (!r.ok) { toast(r.error); setList(items); }
+      if (!r.ok) { toast(r.error); setList(items); router.refresh(); }
       setBusy(null);
-      router.refresh();
     });
   };
   if (!list.length) return empty ? <p className="sub" style={{ margin: 0 }}>{empty}</p> : null;

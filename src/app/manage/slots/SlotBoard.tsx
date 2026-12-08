@@ -43,7 +43,7 @@ export function SlotBoard({ storeId, year, month, slots, info, ledgerAt, today }
     const r = await call(fn);
     toast(r.ok ? r.message ?? '完了しました' : r.error);
     if (r.ok) after?.();
-    if (!timedOut(r)) router.refresh();
+    else if (!timedOut(r)) router.refresh();
   });
   const pick = (f: (d: number) => boolean) => setDays(new Set(Array.from({ length: nd }, (_, i) => i + 1).filter(f).map(key)));
   const toggle = (k: string) => { setLook(k); setDays((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; }); };

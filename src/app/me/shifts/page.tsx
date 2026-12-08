@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { requireUser } from '@/lib/auth';
 import { listStaff, listStores, publishedShifts } from '@/lib/data';
 import { sql } from '@/lib/db';

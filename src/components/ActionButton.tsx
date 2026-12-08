@@ -14,7 +14,7 @@ export function ActionButton({ action, children, className = 'btn', confirmText 
     <>
       <button className={className} disabled={pending} onClick={() => {
         if (confirmText && !window.confirm(confirmText)) return;
-        start(async () => { const r = await call(action); toast(r.ok ? r.message ?? '完了しました' : r.error); if (!timedOut(r)) router.refresh(); });
+        start(async () => { const r = await call(action); toast(r.ok ? r.message ?? '完了しました' : r.error); if (!r.ok && !timedOut(r)) router.refresh(); });
       }}>{children}</button>
       {node}
     </>

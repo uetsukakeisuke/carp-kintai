@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { requireAdmin } from '@/lib/auth';
 import { jstParts } from '@/lib/time';
 import { sql } from '@/lib/db';

@@ -1,5 +1,5 @@
 import { requireManager } from '@/lib/auth';
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { listStores, listStaff, punchesBetween, publishedShifts, listCorrections, ratesFor, whoIsWorking } from '@/lib/data';
 import { NowWorking } from '@/components/NowWorking';
 import { summarizeDay, laborCost, wageAt, planCost, type PunchKind } from '@/lib/calc';

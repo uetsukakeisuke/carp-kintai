@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { listStores, listStaff, publishedShifts } from '@/lib/data';
 import { requireManager } from '@/lib/auth';
 import { tasksForDay, leftovers, taskCounts, toItem, isDate } from '@/lib/tasks';

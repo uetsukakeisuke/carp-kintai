@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { requireUser } from '@/lib/auth';
 import { sql } from '@/lib/db';
 import { jstParts, daysInMonth, ymd } from '@/lib/time';

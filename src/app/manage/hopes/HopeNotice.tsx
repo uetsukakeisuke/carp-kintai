@@ -14,7 +14,7 @@ export function HopeNotice({ day, ready }: { day: number | null; ready: boolean 
   const save = () => start(async () => {
     const r = await call(() => setHopeNoticeDayAction(v ? Number(v) : null));
     toast(r.ok ? r.message ?? '保存しました' : r.error);
-    if (!timedOut(r)) router.refresh();
+    if (!r.ok && !timedOut(r)) router.refresh();
   });
   return (
     <div className="card hp-notice">

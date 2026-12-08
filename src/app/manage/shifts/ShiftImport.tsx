@@ -1,6 +1,6 @@
 'use client';
 import { useMemo, useRef, useState, useTransition } from 'react';
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { previewShiftImportAction, applyShiftImportAction, type ShiftImportPreviewReply } from '@/app/actions';
 import { call } from '@/lib/call';
 import { planCost } from '@/lib/calc';

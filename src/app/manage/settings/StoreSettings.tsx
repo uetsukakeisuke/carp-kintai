@@ -18,7 +18,7 @@ export function StoreSettings({ stores }: { stores: St[] }) {
   const save = (s: St) => start(async () => {
     const r = await call(() => saveStoreAction(s.id, s.name, s.b[0], s.b[1], s.b[2], s.active));
     toast(r.ok ? r.message ?? '保存しました' : r.error);
-    router.refresh();
+    if (!r.ok) router.refresh();
   });
   return (
     <div className="narrow" style={{ display: 'grid', gap: 16, maxWidth: 760 }}>

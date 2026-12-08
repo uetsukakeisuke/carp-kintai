@@ -1,6 +1,6 @@
 'use client';
 import { useState, useTransition } from 'react';
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { autoDraftAction, undoAutoDraftAction, type AutoDraftReply } from '@/app/actions';
 import type { Window } from '@/lib/forecast';
 import { call } from '@/lib/call';

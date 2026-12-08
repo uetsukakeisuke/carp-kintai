@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { requireUser } from '@/lib/auth';
 import { punchesBetween, publishedShifts, listCorrections } from '@/lib/data';
 import { summarizeDay, planCost, type PunchKind } from '@/lib/calc';

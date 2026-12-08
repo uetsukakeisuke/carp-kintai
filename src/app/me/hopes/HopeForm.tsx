@@ -91,7 +91,7 @@ export function HopeForm({ year, month, initial, submitted }: { year: number; mo
   const doSave = (submit: boolean) => start(async () => {
     const r = await call(() => saveHopesAction(year, month, list.map(([date, v]) => ({ date, start: v.start, end: v.end, parts: v.periods ? periodParts(v.periods) : null })), submit));
     toast(r.ok ? r.message ?? '保存しました' : r.error);
-    if (r.ok) { setDirty(false); router.refresh(); }
+    if (r.ok) setDirty(false);
   });
 
   return (

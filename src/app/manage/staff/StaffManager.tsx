@@ -1,7 +1,7 @@
 'use client';
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { saveStaffAction, addWageAction, resetPinAction, resetSlipPinAction, raiseToMinWageAction, type StaffInput } from '@/app/actions';
 import { useToast } from '@/components/Toast';
 import { call } from '@/lib/call';
@@ -31,7 +31,7 @@ export function StaffManager({ staff, stores, minWage, today, isAdmin, showAll }
     setErr('');
     const r = await call(f);
     if (!r.ok) { setErr(r.error); return; }
-    close(); toast(r.message ?? '保存しました'); router.refresh();
+    close(); toast(r.message ?? '保存しました');
   });
   const storeName = (id: number | null) => stores.find((s) => s.id === id)?.name ?? '—';
 

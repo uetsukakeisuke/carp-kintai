@@ -24,11 +24,11 @@ export function TaskBoard(p: { storeId: number; date: string; today: string; ite
     const r = await call(fn);
     toast(r.ok ? r.message ?? '完了しました' : r.error);
     if (r.ok) after?.();
-    if (!timedOut(r)) router.refresh();
+    else if (!timedOut(r)) router.refresh();
   });
   const toggle = (t: TaskItem, done: boolean) => {
     setItems((l) => l.map((x) => (x.id === t.id ? { ...x, doneAt: done ? new Date().toISOString() : null, doneBy: done ? 'あなた' : null } : x)));
-    start(async () => { const r = await call(() => toggleTaskAction(t.id, done)); if (!r.ok) { toast(r.error); setItems(p.items); } router.refresh(); });
+    start(async () => { const r = await call(() => toggleTaskAction(t.id, done)); if (!r.ok) { toast(r.error); setItems(p.items); router.refresh(); } });
   };
 
   const list = (staffId: number | null) => items.filter((t) => t.staffId === staffId);

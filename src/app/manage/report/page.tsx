@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { headers } from 'next/headers';
 import { requireManager } from '@/lib/auth';
 import { reportData } from '@/lib/report';

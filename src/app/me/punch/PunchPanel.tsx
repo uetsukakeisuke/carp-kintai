@@ -36,8 +36,7 @@ export function PunchPanel({ allowed, reClockIn, staffId, face = true }: { allow
     const r = await call(() => punchAction(kind!, v, f));
     if (!r.ok) { setErr(r.error); setCode(''); setFaceStep(null); return; }
     close();
-    toast(r.message ?? '記録しました');
-    router.refresh();
+    toast(r.message ?? '記録しました'); // 新しい画面は打刻の返事と一緒に届く
   });
   const submit = (v: string) => {
     if (!face) return record(v);

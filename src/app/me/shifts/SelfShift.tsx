@@ -18,7 +18,7 @@ function useRun() {
     const r = await call(fn);
     toast(r.ok ? r.message ?? '完了しました' : r.error);
     if (r.ok) after?.();
-    if (!timedOut(r)) router.refresh();
+    else if (!timedOut(r)) router.refresh(); // 保存できたときは、サーバーが新しい画面を一緒に返す
   });
   return [pending, run] as const;
 }

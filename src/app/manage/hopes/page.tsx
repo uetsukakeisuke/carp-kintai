@@ -1,5 +1,5 @@
 import { requireManager } from '@/lib/auth';
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { listStores, monthBundle } from '@/lib/data';
 import { jstParts } from '@/lib/time';
 import { HopeBoard } from './HopeBoard';

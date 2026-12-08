@@ -11,7 +11,7 @@ import { ledgerBrief } from '@/lib/brief-data';
 import { LedgerBrief } from '@/components/LedgerBrief';
 import { partsText, isSplit } from '@/lib/shift-parts';
 import { hopeRequestFor } from '@/lib/hope-notice';
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 
 export default async function PunchPage() {
   const u = await requireUser();

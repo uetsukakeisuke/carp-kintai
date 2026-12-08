@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { headers } from 'next/headers';
 import { listStaff } from '@/lib/data';
 import { payslipMonths, payslipsForMonth, payslipById, recentImports, getImportSecret, slipPins } from '@/lib/payslips';

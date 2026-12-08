@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { requireManager } from '@/lib/auth';
 import { listStores, listStaff, publishedShifts } from '@/lib/data';
 import { listSlots, recentChanges, slotsReady } from '@/lib/slots';

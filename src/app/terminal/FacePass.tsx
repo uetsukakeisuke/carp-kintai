@@ -45,6 +45,8 @@ export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunch
   const ignore = useRef<{ id: number; until: number; seen: number } | null>(null);
   const streak = useRef<{ id: number; n: number; unknown: number }>({ id: 0, n: 0, unknown: 0 });
   const [speed, setSpeed] = useState<number | null>(null);
+  const lastHint = useRef('');
+  const speedAt = useRef(0);
 
   // カメラ・顔の判定の準備、画面を消さない
   useEffect(() => {
@@ -132,11 +134,14 @@ export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunch
           const cur = phaseRef.current;
           if ('err' in r) {
             streak.current.n = 0;
-            setHint(r.err === 'many' ? '1人ずつカメラの前に立ってください' : r.err === 'far' ? 'もう少しカメラに近づいてください' : '');
+            const h = r.err === 'many' ? '1人ずつカメラの前に立ってください' : r.err === 'far' ? 'もう少しカメラに近づいてください' : '';
+            if (h === lastHint.current) setHint(h); // 2回続けて同じときだけ変える（文字がちらつかないように）
+            lastHint.current = h;
             if (r.err === 'noface') gap = 250;
           } else {
-            setHint('');
-            setSpeed(Math.round(performance.now() - t0));
+            setHint(''); lastHint.current = '';
+            const now0 = performance.now();
+            if (now0 - speedAt.current > 3000) { speedAt.current = now0; setSpeed(Math.round(now0 - t0)); } // 表示の書き換えは3秒に1回まで
             if (cur.t === 'reg-capture') {
               saveLocalFace(cur.row.id, r.d);
               await found(cur.row, null, true, cur.code);
@@ -220,19 +225,19 @@ export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunch
             })()}
           </div>
         )}
+          {p.t === 'unknown' && (
+            <div className="fp-card fp-unknown" role="dialog">
+              <b>この端末に登録されていない顔です</b>
+              <p className="sub" style={{ margin: 0 }}>はじめての方は顔を登録してください（登録はマスクを外して）。登録済みなのに見分けられないときは、マスクや帽子を外してもう一度立つか、名前を選んで打刻できます。</p>
+              <div className="row" style={{ gap: 8, justifyContent: 'center' }}>
+                <button className="btn primary" onClick={() => setPhase({ t: 'reg-name' })}>顔を登録する</button>
+                <button className="btn" onClick={onNameMode}>名前を選んで打刻</button>
+                <button className="btn ghost" onClick={() => back(0, 8)}>戻る</button>
+              </div>
+            </div>
+          )}
       </div>
 
-      {p.t === 'unknown' && (
-        <div className="fp-panel">
-          <b>この端末に登録されていない顔です</b>
-          <p className="sub" style={{ margin: '4px 0 8px' }}>はじめての方は顔を登録してください（登録はマスクを外して）。登録済みなのに見分けられないときは、マスクや帽子を外してもう一度立つか、名前を選んで打刻できます。</p>
-          <div className="row" style={{ gap: 8 }}>
-            <button className="btn primary" onClick={() => setPhase({ t: 'reg-name' })}>顔を登録する</button>
-            <button className="btn" onClick={onNameMode}>名前を選んで打刻</button>
-            <button className="btn ghost" onClick={() => back(0, 8)}>戻る</button>
-          </div>
-        </div>
-      )}
       {p.t === 'reg-name' && (
         <div className="fp-panel">
           <b>顔の登録：自分の名前を押してください</b>
@@ -276,8 +281,9 @@ export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunch
         <div className="row" style={{ justifyContent: 'center' }}><button className="btn ghost" onClick={() => back()}>やめる</button></div>
       )}
 
-      {(p.t === 'scan' || p.t === 'unknown') && (
-        <div className="row fp-foot">
+      {/* 下のボタンの場所はいつも空けておく（出たり消えたりで画面が上下にぶれないように） */}
+      {(p.t === 'scan' || p.t === 'unknown' || p.t === 'found' || p.t === 'loading' || p.t === 'done') && (
+        <div className="row fp-foot" style={p.t === 'scan' || p.t === 'unknown' ? undefined : { visibility: 'hidden' }} aria-hidden={p.t === 'scan' || p.t === 'unknown' ? undefined : true}>
           <button className="btn" onClick={() => setPhase({ t: 'reg-name' })}>はじめての方（顔の登録）</button>
           <button className="btn" onClick={onNameMode}>名前を選んで打刻</button>
         </div>

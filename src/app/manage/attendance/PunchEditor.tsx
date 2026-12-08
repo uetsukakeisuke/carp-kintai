@@ -46,7 +46,7 @@ function Editor({ staffId, name, date, dateText, punches, plan, requests = [], o
     start(async () => {
       const r = await call(() => editPunchesAction(staffId, date, sorted.map((x) => ({ id: x.id ?? null, kind: x.kind, minute: x.minute })), reason));
       if (!r.ok) { setErr(r.error); return; }
-      onSaved(r.message ?? '直しました'); onClose(); router.refresh();
+      onSaved(r.message ?? '直しました'); onClose();
     });
   };
   return (

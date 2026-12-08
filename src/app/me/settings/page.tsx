@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { requireUser, isManager } from '@/lib/auth';
 import { logoutAction } from '@/app/actions';
 import { headers } from 'next/headers';

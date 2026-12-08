@@ -88,7 +88,7 @@ export function CorrectionForm({ date, current, suggested, planStart, planEnd }:
           start(async () => {
             const r = await call(() => requestCorrectionAction(date, picked.map((k) => ({ kind: k, minute: rows[k].minute })), reason));
             if (!r.ok) { setErr(r.error); return; }
-            setOpen(false); setReason(''); toast(r.message ?? '申請しました'); router.refresh();
+            setOpen(false); setReason(''); toast(r.message ?? '申請しました');
           });
         }}>{picked.length > 1 ? `${picked.length}件まとめて申請する` : '申請する'}</button>
       </div>

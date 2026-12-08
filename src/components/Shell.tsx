@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { Suspense } from 'react';
 import { logoutAction } from '@/app/actions';
 import { NavLinks, SubNav, type NavGroup } from './NavLinks';

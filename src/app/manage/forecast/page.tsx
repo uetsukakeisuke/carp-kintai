@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { requireManager } from '@/lib/auth';
 import { listStores } from '@/lib/data';
 import { forecast } from '@/lib/forecast-data';

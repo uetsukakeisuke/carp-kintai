@@ -24,7 +24,7 @@ export function UploadForm() {
         for (const f of ref.current?.files ?? []) fd.append('files', f);
         const r = await call(() => uploadPayslipsAction(fd));
         toast(r.ok ? r.message ?? '取り込みました' : r.error);
-        if (r.ok) { setNames(''); if (ref.current) ref.current.value = ''; router.refresh(); }
+        if (r.ok) { setNames(''); if (ref.current) ref.current.value = ''; }
       })}>{pending ? '読み取り中…' : '取り込む'}</button>
       {node}
     </div>

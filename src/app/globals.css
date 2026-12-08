@@ -1163,3 +1163,8 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
 .banner.hope-req .btn { flex: none }
 .hp-notice { display: grid; gap: 6px; margin-bottom: 12px }
 .hp-notice-main { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center }
+/* 顔の撮影：案内の行は2行分の高さで固定（文の長さが変わっても映像の大きさ・画面の位置が動かない） */
+.facecam-msg { min-height: calc(2 * 1.45em + 16px); display: flex; align-items: center; justify-content: center; line-height: 1.45 }
+.facecam-msg.warn { background: rgba(120, 60, 0, .72) }
+.fp-status { min-height: 76px; display: flex; flex-direction: column; justify-content: center }
+.fp-unknown { gap: 8px }

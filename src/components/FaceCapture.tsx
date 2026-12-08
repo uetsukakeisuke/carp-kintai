@@ -15,6 +15,7 @@ export function FaceCapture({ onDone, onSkip, skipLabel, busyText = '照合し�
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const doneRef = useRef(false);
+  const lastErr = useRef('');
 
   const stop = () => { stream.current?.getTracks().forEach((t) => t.stop()); stream.current = null; };
   const finish = (d: number[]) => { if (doneRef.current) return; doneRef.current = true; stop(); onDone(d); };
@@ -51,7 +52,9 @@ export function FaceCapture({ onDone, onSkip, skipLabel, busyText = '照合し�
           const r = await describeFace(v);
           if (!alive) return;
           if ('d' in r) { finish(r.d); return; }
-          setErr(FACE_ERR[r.err]);
+          const m = FACE_ERR[r.err];
+          if (m === lastErr.current) setErr(m); // 2回続けて同じときだけ出す（ちらつかないように）
+          lastErr.current = m;
         } catch { if (alive) setErr(FACE_ERR.load); }
         took = performance.now() - t0;
       }
@@ -77,7 +80,8 @@ export function FaceCapture({ onDone, onSkip, skipLabel, busyText = '照合し�
         <div className="facecam">
           <video ref={video} playsInline muted aria-label="カメラの映像" />
           <i className="faceguide" aria-hidden />
-          <span className="facecam-msg">{mode === 'loading' ? 'カメラを準備しています…' : '顔を枠の中に入れてください（自動で撮影します）'}</span>
+          {/* 案内・うまく写らないときの知らせは映像の上に出す（下に出すと、出たり消えたりのたびに画面が上下にぶれる） */}
+          <span className={`facecam-msg${err ? ' warn' : ''}`} role="status">{mode === 'loading' ? 'カメラを準備しています…' : err || '顔を枠の中に入れてください（自動で撮影します）'}</span>
         </div>
       )}
       {mode === 'file' && <p className="sub" style={{ margin: 0 }}>{FACE_ERR.camera}</p>}
@@ -88,7 +92,7 @@ export function FaceCapture({ onDone, onSkip, skipLabel, busyText = '照合し�
         </label>
         {onSkip && <button type="button" className="btn ghost" onClick={() => { stop(); onSkip(); }}>{skipLabel ?? '写真なしで続ける'}</button>}
       </div>
-      {err && <p className="err" role="alert" style={{ textAlign: 'center', margin: 0 }}>{err}</p>}
+      {err && mode === 'file' && <p className="err" role="alert" style={{ textAlign: 'center', margin: 0 }}>{err}</p>}
     </div>
   );
 }

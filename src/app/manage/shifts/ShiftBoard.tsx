@@ -130,7 +130,7 @@ export function ShiftBoard(p: {
   const publish = () => start(async () => {
     const r = await call(() => publishAction(p.store.id, p.year, p.month));
     setConfirm(false);
-    if (r.ok) { setStatus('published'); toast(r.message ?? '公開しました'); router.refresh(); } else toast(r.error);
+    if (r.ok) { setStatus('published'); toast(r.message ?? '公開しました'); } else toast(r.error);
   });
 
   // 自動で作った下書きを画面にも反映する

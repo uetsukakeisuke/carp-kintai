@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/IntentLink';
 import { Timeline } from '@/components/Timeline';
 import { DeadlineForm } from './DeadlineForm';
 import { partsOf, partsText, isSplit, type Part } from '@/lib/shift-parts';
