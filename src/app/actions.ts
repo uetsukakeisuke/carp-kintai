@@ -234,7 +234,7 @@ export async function selfAddShiftAction(slotId: number): Promise<Result> {
   if (s.store_id !== u.store_id) return { ok: false, error: 'ほかの店舗の枠には入れません' };
   return afterSelfMove(await moveMyShift(u.id, s.store_id, s.work_date, { start: s.start_min, end: s.end_min }, 'add'));
 }
-/** 自分のシフトの時間を変える（始まりは早めても遅らせてもよい。終わりは早くできない） */
+/** 自分のシフトの時間を変える（始まりも終わりも、早めても遅らせてもよい） */
 export async function selfChangeShiftAction(date: string, start: number, end: number): Promise<Result> {
   const u = await requireUser();
   if (!isDate(date) || !isMin(start) || !isMin(end) || end <= start) return { ok: false, error: '時間を確認してください（終わりは始まりより後）' };

@@ -47,6 +47,10 @@ describe('入る・変える・やめる', () => {
     const others = [r(780, 1080), r(780, 1080)];
     expect(checkMove(r(780, 1020), r(780, 1080), [PM], others).ok).toBe(true);
   });
+  it('終わりを早めると、抜けた午後の枠に空きが出る', () => {
+    const m = checkMove(r(540, 1080), r(540, 720), [AM, PM], [r(780, 1080)]);
+    expect(m.ok && m.freed.map((x) => x.slot.id)).toEqual([2]);
+  });
   it('やめると、抜けた枠すべてに空きが出る', () => {
     const m = checkMove(r(540, 1080), null, [AM, PM], [r(540, 720)]);
     expect(m.ok && m.freed.map((x) => [x.slot.id, x.open])).toEqual([[1, 1], [2, 3]]);
@@ -57,13 +61,13 @@ describe('入る・変える・やめる', () => {
   });
 });
 
-describe('時間の変更：終わりは早くできない', () => {
-  it('始まりは前後どちらにも、終わりは早くできない', () => {
+describe('時間の変更：始まりも終わりも前後どちらにも', () => {
+  it('同じ時間でなければよい', () => {
     expect(laterOnly(r(540, 900), r(780, 1080))).toBeNull();
     expect(laterOnly(r(540, 1080), r(780, 1080))).toBeNull();
     expect(laterOnly(r(780, 1080), r(540, 1080))).toBeNull(); // 始まりを早めるのはよい
-    expect(laterOnly(r(780, 1080), r(540, 900))).toContain('終わり');
-    expect(laterOnly(r(540, 1080), r(540, 900))).toContain('終わり');
+    expect(laterOnly(r(780, 1080), r(540, 900))).toBeNull();
+    expect(laterOnly(r(540, 1080), r(540, 900))).toBeNull(); // 終わりを早めるのもよい
     expect(laterOnly(r(540, 900), r(540, 900))).toContain('同じ');
   });
 });

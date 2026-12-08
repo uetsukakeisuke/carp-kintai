@@ -79,9 +79,8 @@ export function checkMove(old: SlotRange | null, next: SlotRange | null, slots: 
   return { ok: true, freed };
 }
 
-/** 時間の変更：始まりは早めても遅らせてもよい。終わりは今より早くできない（早く帰りたいときは店長に相談） */
+/** 時間の変更：始まりも終わりも、早めても遅らせてもよい（新しく入る時間は空きのある枠の中だけ。checkMove で確かめる） */
 export function laterOnly(old: SlotRange, next: SlotRange): string | null {
-  if (next.end < old.end) return '終わりを今より早くすることはできません（早く帰りたいときは店長に相談してください）';
   if (next.start === old.start && next.end === old.end && !(old.parts && old.parts.length > 1)) return '時間が今と同じです';
   return null;
 }
