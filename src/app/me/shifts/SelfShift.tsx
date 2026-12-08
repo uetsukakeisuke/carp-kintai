@@ -92,7 +92,7 @@ export function DaySlots({ slots, canAdd }: { slots: SlotView[]; canAdd: boolean
 }
 
 const STEPS: number[] = []; for (let x = 300; x <= 1740; x += 15) STEPS.push(x);
-/** 自分のシフト1日分：変更（午前 → 午後の向きだけ）・やめる */
+/** 自分のシフト1日分：変更（始まりは前後どちらにも。終わりは早くできない）・やめる */
 export function MyShiftEdit({ date, start, end, label, until }: { date: string; start: number; end: number; label: string; until: string }) {
   const [mode, setMode] = useState<'none' | 'change' | 'delete'>('none');
   const [s, setS] = useState(start);
@@ -120,13 +120,13 @@ export function MyShiftEdit({ date, start, end, label, until }: { date: string; 
     <div className="mse-box">
       <div className="htimes">
         <select className="sel" aria-label={`${dl(date)} 始まり`} value={s} onChange={(x) => { const v = Number(x.target.value); setS(v); if (e <= v) setE(Math.max(end, v + 60)); }}>
-          {STEPS.filter((x) => x >= start).map((x) => <option key={x} value={x}>{hm(x)}</option>)}
+          {STEPS.filter((x) => x < Math.max(end, e)).map((x) => <option key={x} value={x}>{hm(x)}</option>)}
         </select>〜
         <select className="sel" aria-label={`${dl(date)} 終わり`} value={e} onChange={(x) => setE(Number(x.target.value))}>
           {STEPS.filter((x) => x >= end && x > s).map((x) => <option key={x} value={x}>{hm(x)}</option>)}
         </select>
       </div>
-      <p className="sub" style={{ margin: 0 }}>時間は後ろへ（午前 → 午後）だけ動かせます。新しく入る時間は、空きのある枠の中に限ります。変更できるのは {until} まで（開始の12時間前）です。</p>
+      <p className="sub" style={{ margin: 0 }}>始まりは早めても遅らせても大丈夫です。終わりは今より早くできません。新しく入る時間は、空きのある枠の中に限ります。変更できるのは {until} まで（開始の12時間前）です。</p>
       <div className="actions">
         <button className="btn" onClick={close}>戻る</button>
         <button className="btn primary" disabled={pending || (s === start && e === end)} onClick={() => run(() => selfChangeShiftAction(date, s, e), close)}>この時間に変える</button>

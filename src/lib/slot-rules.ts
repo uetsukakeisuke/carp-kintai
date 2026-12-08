@@ -41,6 +41,9 @@ export function subtract(a: Part[], b: Part[]): Part[] {
   return out.filter(([s, e]) => e > s);
 }
 
+/** 枠と枠の間がこれ以下（分）なら、その間も入ってよい */
+export const GAP_OK = 60;
+
 export type MoveCheck = { ok: true; freed: { slot: Slot; open: number }[] } | { ok: false; error: string };
 
 /**
@@ -55,7 +58,13 @@ export function checkMove(old: SlotRange | null, next: SlotRange | null, slots: 
     const added = subtract(segmentsOf(next), segmentsOf(old));
     if (added.length) {
       if (!slots.length) return { ok: false, error: 'この日はシフトの枠がないため、入る・延ばすことはできません' };
-      const cover = slots.map((s) => [s.start_min, s.end_min] as Part);
+      // 枠と枠の間が1時間以内（昼休みなど）なら、その間も枠の中とみなす（9:00〜12:00 と 13:00〜18:00 → 9:00〜18:00 に入れる）
+      const sorted = [...slots].sort((a, b) => a.start_min - b.start_min);
+      const cover: Part[] = sorted.map((s) => [s.start_min, s.end_min] as Part);
+      for (let i = 1; i < sorted.length; i++) {
+        const gapS = sorted.slice(0, i).reduce((m, s) => Math.max(m, s.end_min), 0), gapE = sorted.at(i)!.start_min;
+        if (gapE > gapS && gapE - gapS <= GAP_OK) cover.push([gapS, gapE]);
+      }
       if (subtract(added, cover).length) return { ok: false, error: `枠の外の時間は入れられません（この日の枠：${slots.map(slotName).join('、')}）` };
     }
     for (const s of slots) {
@@ -70,9 +79,8 @@ export function checkMove(old: SlotRange | null, next: SlotRange | null, slots: 
   return { ok: true, freed };
 }
 
-/** 時間の変更は「後ろへ」だけ（午前 → 午後）。始まりも終わりも、今より早くはできない */
+/** 時間の変更：始まりは早めても遅らせてもよい。終わりは今より早くできない（早く帰りたいときは店長に相談） */
 export function laterOnly(old: SlotRange, next: SlotRange): string | null {
-  if (next.start < old.start) return '始まりを今より早くすることはできません（変更は午前 → 午後の向きだけです）';
   if (next.end < old.end) return '終わりを今より早くすることはできません（早く帰りたいときは店長に相談してください）';
   if (next.start === old.start && next.end === old.end && !(old.parts && old.parts.length > 1)) return '時間が今と同じです';
   return null;

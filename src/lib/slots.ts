@@ -76,7 +76,10 @@ export async function moveMyShift(staffId: number, storeId: number, date: string
     if (mode === 'add' && old) return { ok: false, error: 'この日はもう出勤予定があります。時間を変えるときは「変更」から' };
     if (mode !== 'add' && !old) return { ok: false, error: 'この日のシフトが見つかりません。画面を開き直してください' };
     if (old && !canSelfEdit(date, old.start)) return late(old.start); // 今のシフトの開始12時間前まで
-    if (mode === 'change' && old && next) { const e = laterOnly(old, next); if (e) return { ok: false, error: e }; }
+    if (mode === 'change' && old && next) {
+      const e = laterOnly(old, next); if (e) return { ok: false, error: e };
+      if (!canSelfEdit(date, next.start)) return late(next.start); // 早めた始まりも12時間より先
+    }
     const nxt: Cell | null = next ? { start: next.start, end: next.end, parts: null } : null;
     const c = checkMove(old, nxt, slots, others);
     if (!c.ok) return c;
