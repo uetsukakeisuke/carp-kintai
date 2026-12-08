@@ -1,7 +1,7 @@
 import 'server-only';
 import { sql, audit } from './db';
 import { LOCK, monthKey, partsReady, readParts } from './data';
-import { checkMove, laterOnly, slotName, filled, type Slot, type SlotRange } from './slot-rules';
+import { checkMove, laterOnly, slotName, filled, canSelfEdit, deadlineText, SELF_EDIT_HOURS, type Slot, type SlotRange } from './slot-rules';
 import { jstParts, dateLabel, hm } from './time';
 
 // 枠の表は db/update-2026-11-18-slots.sql で作る。作る前でも画面が壊れないよう、あるかどうかを確かめてから使う
@@ -56,7 +56,9 @@ export type MoveResult = { ok: true; message: string } | { ok: false; error: str
 export async function moveMyShift(staffId: number, storeId: number, date: string, next: { start: number; end: number } | null, mode: 'add' | 'change' | 'delete'): Promise<MoveResult> {
   if (!(await slotsReady())) return { ok: false, error: NEED_SLOTS_SQL };
   const today = jstParts().date;
-  if (date <= today) return { ok: false, error: '当日・過ぎた日のシフトは変えられません。店長に連絡してください' };
+  if (date < today) return { ok: false, error: '過ぎた日のシフトは変えられません' };
+  const late = (start: number) => ({ ok: false as const, error: `シフト開始の${SELF_EDIT_HOURS}時間前（${deadlineText(date, start)}）を過ぎたため、自分では変えられません。店長に連絡してください` });
+  if (mode === 'add' && next && !canSelfEdit(date, next.start)) return late(next.start);
   const [y, m] = date.split('-').map(Number);
   const withP = await partsReady();
   let log: unknown = null;
@@ -73,6 +75,7 @@ export async function moveMyShift(staffId: number, storeId: number, date: string
 
     if (mode === 'add' && old) return { ok: false, error: 'この日はもう出勤予定があります。時間を変えるときは「変更」から' };
     if (mode !== 'add' && !old) return { ok: false, error: 'この日のシフトが見つかりません。画面を開き直してください' };
+    if (old && !canSelfEdit(date, old.start)) return late(old.start); // 今のシフトの開始12時間前まで
     if (mode === 'change' && old && next) { const e = laterOnly(old, next); if (e) return { ok: false, error: e }; }
     const nxt: Cell | null = next ? { start: next.start, end: next.end, parts: null } : null;
     const c = checkMove(old, nxt, slots, others);
@@ -112,7 +115,7 @@ export async function listNotices(storeId: number, meId: number): Promise<Notice
   const today = jstParts().date;
   const ns = await sql<{ id: string | number; work_date: string; slot_id: number | null; start_min: number; end_min: number; label: string; created_at: Date; by_staff: number | null }[]>`
     select id, work_date, slot_id, start_min, end_min, label, created_at, by_staff from shift_notices
-    where store_id = ${storeId} and work_date > ${today} and created_at > now() - interval '30 days' order by created_at desc limit 30`;
+    where store_id = ${storeId} and work_date >= ${today} and created_at > now() - interval '30 days' order by created_at desc limit 30`;
   if (!ns.length) return [];
   const dates = [...new Set(ns.map((n) => n.work_date))];
   const [slots, shifts] = await Promise.all([
@@ -130,7 +133,7 @@ export async function unseenNotices(staffId: number, storeId: number | null): Pr
   if (!storeId || !(await slotsReady())) return 0;
   try {
     const [r] = await sql<{ n: number }[]>`select count(*)::int as n from shift_notices n
-      where n.store_id = ${storeId} and n.work_date > ${jstParts().date} and n.created_at > now() - interval '30 days'
+      where n.store_id = ${storeId} and n.work_date >= ${jstParts().date} and n.created_at > now() - interval '30 days'
         and n.by_staff is distinct from ${staffId}
         and n.created_at > coalesce((select notice_seen_at from staff where id = ${staffId}), 'epoch')`;
     return r.n;

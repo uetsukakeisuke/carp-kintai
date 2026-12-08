@@ -34,7 +34,7 @@ export function SeenMarker({ unseen }: { unseen: number }) {
   return null;
 }
 
-export type NoticeView = { id: number; slotId: number | null; date: string; start: number; end: number; label: string; open: number | null; mine: boolean; isNew: boolean };
+export type NoticeView = { id: number; slotId: number | null; date: string; start: number; end: number; label: string; open: number | null; mine: boolean; late: boolean; isNew: boolean };
 /** 「空きが出ました」のお知らせ */
 export function Notices({ items, myDates }: { items: NoticeView[]; myDates: string[] }) {
   const [pending, run] = useRun();
@@ -53,6 +53,7 @@ export function Notices({ items, myDates }: { items: NoticeView[]; myDates: stri
             <div className="nt-act">
               {n.open === null ? <span className="sub">枠がなくなりました</span>
                 : n.open <= 0 ? <span className="sub">埋まりました</span>
+                : n.late ? <span className="sub">空き{n.open}人・受付終了（開始12時間前を過ぎました）</span>
                 : n.mine ? <span className="sub">あなたが空けた枠（空き{n.open}人）</span>
                 : iWork ? <span className="sub">空き{n.open}人・この日は出勤予定あり</span>
                 : <><span className="ok-t sub">空き{n.open}人</span><button className="btn primary" disabled={pending} onClick={() => run(() => selfAddShiftAction(n.slotId!))}>入る</button></>}
@@ -64,9 +65,9 @@ export function Notices({ items, myDates }: { items: NoticeView[]; myDates: stri
   );
 }
 
-export type SlotView = { id: number; start: number; end: number; label: string; capacity: number; filled: number; meIn: boolean };
+export type SlotView = { id: number; start: number; end: number; label: string; capacity: number; filled: number; meIn: boolean; late: boolean };
 /** 選んだ日の枠（人数と空き）。空きがあり、その日に出勤予定がなければ入れる */
-export function DaySlots({ slots, canAdd, past }: { slots: SlotView[]; canAdd: boolean; past: boolean }) {
+export function DaySlots({ slots, canAdd }: { slots: SlotView[]; canAdd: boolean }) {
   const [pending, run] = useRun();
   if (!slots.length) return null;
   return (
@@ -80,7 +81,7 @@ export function DaySlots({ slots, canAdd, past }: { slots: SlotView[]; canAdd: b
             <span className="num dslot-c">{s.filled}/{s.capacity}人</span>
             {s.meIn ? <span className="sub">入っています</span>
               : open <= 0 ? <span className="sub">満員</span>
-              : past ? <span className="sub">空き{open}人</span>
+              : s.late ? <span className="sub">空き{open}人・受付終了</span>
               : canAdd ? <button className="btn primary" disabled={pending} onClick={() => run(() => selfAddShiftAction(s.id))}>入る（空き{open}人）</button>
               : <span className="sub">空き{open}人</span>}
           </div>
@@ -92,7 +93,7 @@ export function DaySlots({ slots, canAdd, past }: { slots: SlotView[]; canAdd: b
 
 const STEPS: number[] = []; for (let x = 300; x <= 1740; x += 15) STEPS.push(x);
 /** 自分のシフト1日分：変更（午前 → 午後の向きだけ）・やめる */
-export function MyShiftEdit({ date, start, end, label }: { date: string; start: number; end: number; label: string }) {
+export function MyShiftEdit({ date, start, end, label, until }: { date: string; start: number; end: number; label: string; until: string }) {
   const [mode, setMode] = useState<'none' | 'change' | 'delete'>('none');
   const [s, setS] = useState(start);
   const [e, setE] = useState(end);
@@ -100,6 +101,7 @@ export function MyShiftEdit({ date, start, end, label }: { date: string; start: 
   const close = () => setMode('none');
   if (mode === 'none') return (
     <div className="mse-btns">
+      <span className="sub mse-until">{until}まで</span>
       <button className="btn" onClick={() => { setS(start); setE(end); setMode('change'); }}>変更</button>
       <button className="btn ghost" onClick={() => setMode('delete')}>やめる</button>
     </div>
@@ -107,7 +109,7 @@ export function MyShiftEdit({ date, start, end, label }: { date: string; start: 
   if (mode === 'delete') return (
     <div className="mse-box">
       <p style={{ margin: 0 }}><b>{dl(date)} {label}</b> のシフトをやめますか？</p>
-      <p className="sub" style={{ margin: 0 }}>空いた枠は「空きが出ました」として全員にお知らせされます。</p>
+      <p className="sub" style={{ margin: 0 }}>空いた枠は「空きが出ました」として全員にお知らせされます。やめられるのは {until} まで（開始の12時間前）です。</p>
       <div className="actions">
         <button className="btn" onClick={close}>戻る</button>
         <button className="btn danger" disabled={pending} onClick={() => run(() => selfDeleteShiftAction(date), close)}>やめる</button>
@@ -124,7 +126,7 @@ export function MyShiftEdit({ date, start, end, label }: { date: string; start: 
           {STEPS.filter((x) => x >= end && x > s).map((x) => <option key={x} value={x}>{hm(x)}</option>)}
         </select>
       </div>
-      <p className="sub" style={{ margin: 0 }}>時間は後ろへ（午前 → 午後）だけ動かせます。新しく入る時間は、空きのある枠の中に限ります。</p>
+      <p className="sub" style={{ margin: 0 }}>時間は後ろへ（午前 → 午後）だけ動かせます。新しく入る時間は、空きのある枠の中に限ります。変更できるのは {until} まで（開始の12時間前）です。</p>
       <div className="actions">
         <button className="btn" onClick={close}>戻る</button>
         <button className="btn primary" disabled={pending || (s === start && e === end)} onClick={() => run(() => selfChangeShiftAction(date, s, e), close)}>この時間に変える</button>

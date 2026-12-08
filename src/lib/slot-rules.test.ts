@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkMove, inSlot, laterOnly, subtract, type Slot } from './slot-rules';
+import { checkMove, inSlot, laterOnly, subtract, canSelfEdit, deadlineText, type Slot } from './slot-rules';
 
 const D = '2026-12-10';
 const AM: Slot = { id: 1, work_date: D, start_min: 540, end_min: 720, capacity: 2, label: '出荷' }; // 9:00〜12:00
@@ -59,5 +59,21 @@ describe('時間の変更は後ろへだけ', () => {
     expect(laterOnly(r(780, 1080), r(540, 900))).toContain('始まり');
     expect(laterOnly(r(540, 1080), r(540, 900))).toContain('終わり');
     expect(laterOnly(r(540, 900), r(540, 900))).toContain('同じ');
+  });
+});
+
+describe('自分で変えられるのは開始の12時間前まで', () => {
+  const at = (iso: string) => Date.parse(iso);
+  it('12/10 9:00 開始なら 12/9 21:00 まで', () => {
+    expect(deadlineText('2026-12-10', 540)).toBe('12/9 21:00');
+    expect(canSelfEdit('2026-12-10', 540, at('2026-12-09T20:59:00+09:00'))).toBe(true);
+    expect(canSelfEdit('2026-12-10', 540, at('2026-12-09T21:00:00+09:00'))).toBe(false);
+  });
+  it('夜のシフトは当日の朝まで変えられる（18:00 開始 → 当日 6:00 まで）', () => {
+    expect(canSelfEdit('2026-12-10', 1080, at('2026-12-10T05:59:00+09:00'))).toBe(true);
+    expect(canSelfEdit('2026-12-10', 1080, at('2026-12-10T06:01:00+09:00'))).toBe(false);
+  });
+  it('日付をまたぐ時刻（25:00）も数える', () => {
+    expect(deadlineText('2026-12-10', 1500)).toBe('12/10 13:00');
   });
 });

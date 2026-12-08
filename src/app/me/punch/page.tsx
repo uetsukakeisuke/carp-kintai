@@ -10,12 +10,15 @@ import { tasksForStaff, toItem } from '@/lib/tasks';
 import { ledgerBrief } from '@/lib/brief-data';
 import { LedgerBrief } from '@/components/LedgerBrief';
 import { partsText, isSplit } from '@/lib/shift-parts';
+import { hopeRequestFor } from '@/lib/hope-notice';
+import Link from 'next/link';
 
 export default async function PunchPage() {
   const u = await requireUser();
   const ledgerP = ledgerBrief(); // 勤務日に関係なく読めるので先に始める
+  const reqP = hopeRequestFor(u.id, u.store_id); // シフト希望の提出依頼
   const [day, now] = await Promise.all([resolveWorkDay(u.id), whoIsWorking()]);
-  const [[plan], tasks, ledger] = await Promise.all([publishedShifts(day.date, day.date, { staffId: u.id }), tasksForStaff(u.id, day.date), ledgerP]);
+  const [[plan], tasks, ledger, req] = await Promise.all([publishedShifts(day.date, day.date, { staffId: u.id }), tasksForStaff(u.id, day.date), ledgerP, reqP]);
   const s = summarizeDay(day.punches, { now: day.minute, plan: plan ? { start: plan.start_min, end: plan.end_min } : null });
   const lk = lastKind(day.punches);
   const dayWord = day.date === jstParts().date ? '今日' : '前日';
@@ -25,6 +28,12 @@ export default async function PunchPage() {
   const showLedger = !!(plan && ledger && (brief || tasks.length > 0));
   return (
     <div className="narrow">
+      {req && (
+        <Link className="banner warn hope-req" href={`/me/hopes?ym=${req.year}-${String(req.month).padStart(2, '0')}`}>
+          <span><b>{req.month}月のシフト希望を提出してください</b>{req.deadline && <>（締切 {Number(req.deadline.slice(5, 7))}/{Number(req.deadline.slice(8))}）</>}</span>
+          <span className="btn primary">提出する</span>
+        </Link>
+      )}
       <div className="punchcard">
         <PunchPanel allowed={NEXT[lk]} reClockIn={lk === 'out'} serverNow={Date.now()} staffId={u.id} />
         <div className="pstate">

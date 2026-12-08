@@ -18,6 +18,7 @@ import { createApiKey, revokeApiKey, isScope } from '@/lib/apikeys';
 import { autoDraft, undoAutoDraft, saveForecastParams } from '@/lib/forecast-data';
 import { readParams, type Window as DraftWindow, type DraftDay } from '@/lib/forecast';
 import { addTask, cleanTask, deleteTask, isDate as isDay, moveTasks, setTaskDone, updateTask, type TaskInput } from '@/lib/tasks';
+import { hopeNoticeReady } from '@/lib/hope-notice';
 import { createSlots, updateSlot, deleteSlots, moveMyShift, slotsReady, markNoticesSeen, NEED_SLOTS_SQL } from '@/lib/slots';
 import { cleanFooter, cleanItem, cleanTravel, isYm } from '@/lib/expenses';
 import { addItem, deleteItem, deleteTravel, rotateExpenseSecret, saveFooter, saveTravel, updateItem } from '@/lib/expenses-data';
@@ -270,6 +271,17 @@ export async function applyShiftImportAction(storeId: number, ym: string, entrie
   const parts = [r.added && `${r.added}件を入れ`, r.changed && `${r.changed}件の時間を変え`, r.removed && `${r.removed}件を外し`].filter(Boolean);
   const who = r.created.length ? `${r.created.join('、')}さんをスタッフに登録しました。` : '';
   return { ok: true, message: who + (parts.length ? `${Number(ym.slice(5))}月の下書きに、${parts.join('、')}ました` : 'シフトは変わったところはありませんでした') };
+}
+/** シフト希望の提出依頼を出す日（毎月○日。null で出さない） */
+export async function setHopeNoticeDayAction(day: number | null): Promise<Result> {
+  const u = await requireManager();
+  if (!(await hopeNoticeReady())) return { ok: false, error: 'データベースの準備がまだです。Supabase の SQL Editor で db/update-2026-12-08-hope-notice.sql を実行してください' };
+  const d = day === null ? null : Number(day);
+  if (d !== null && (!Number.isInteger(d) || d < 1 || d > 28)) return { ok: false, error: '日は1〜28日から選んでください' };
+  await sql`update settings set hope_notice_day = ${d} where id = 1`;
+  await audit(u.id, 'hope_notice_day', { day: d });
+  revalidatePath('/manage/hopes'); revalidatePath('/me', 'layout');
+  return { ok: true, message: d ? `毎月${d}日から、翌月分の提出依頼をスタッフのアプリに出します` : '提出依頼の自動通知を止めました' };
 }
 export async function setHopePeriodAction(storeId: number, year: number, month: number, open: string, deadline: string): Promise<Result> {
   const u = await requireManager();

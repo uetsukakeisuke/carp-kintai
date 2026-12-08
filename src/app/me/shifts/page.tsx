@@ -6,7 +6,7 @@ import { jstParts, daysInMonth, ymd, weekday, WD, hshort, dateLabel, hm } from '
 import { Timeline } from '@/components/Timeline';
 import { partsText, isSplit } from '@/lib/shift-parts';
 import { listSlots, listNotices, slotsReady, unseenNotices } from '@/lib/slots';
-import { filled, inSlot } from '@/lib/slot-rules';
+import { filled, inSlot, canSelfEdit, deadlineText } from '@/lib/slot-rules';
 import { Notices, DaySlots, MyShiftEdit, SeenMarker } from './SelfShift';
 
 export default async function AllShiftsPage({ searchParams }: { searchParams: Promise<{ ym?: string; d?: string; store?: string }> }) {
@@ -32,7 +32,7 @@ export default async function AllShiftsPage({ searchParams }: { searchParams: Pr
   const seenAt = seen?.at ? new Date(seen.at).getTime() : 0;
   // 同じ枠のお知らせは新しい1件だけ。埋まった・なくなった枠は、まだ見ていないときだけ出す
   const noticeView = notices
-    .map((n) => ({ id: n.id, slotId: n.slot_id, date: n.work_date, start: n.start_min, end: n.end_min, label: n.label, open: n.open, mine: n.mine, isNew: !n.mine && new Date(n.created_at).getTime() > seenAt }))
+    .map((n) => ({ id: n.id, slotId: n.slot_id, date: n.work_date, start: n.start_min, end: n.end_min, label: n.label, open: n.open, mine: n.mine, late: !canSelfEdit(n.work_date, n.start_min), isNew: !n.mine && new Date(n.created_at).getTime() > seenAt }))
     .filter((n, i, a) => a.findIndex((x) => (x.slotId ?? -x.id) === (n.slotId ?? -n.id)) === i)
     .filter((n) => (n.open ?? 0) > 0 || n.isNew)
     .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
@@ -47,6 +47,7 @@ export default async function AllShiftsPage({ searchParams }: { searchParams: Pr
   const daySlots = slots.filter((x) => x.work_date === sel).map((x) => ({
     id: x.id, start: x.start_min, end: x.end_min, label: x.label, capacity: x.capacity, filled: filled(x, dayShifts),
     meIn: !!meSel && inSlot({ start: meSel.start_min, end: meSel.end_min, parts: meSel.parts }, x),
+    late: !canSelfEdit(x.work_date, x.start_min), // 開始の12時間前を過ぎた枠には自分では入れない
   }));
   // 自分の出勤の日の、その日に入っている枠の名前（例：出荷）
   const labelOf = (d: string, r: { start_min: number; end_min: number; parts?: typeof rows[number]['parts'] }) =>
@@ -82,7 +83,7 @@ export default async function AllShiftsPage({ searchParams }: { searchParams: Pr
             </div>
             <div className="card"><div className="row" style={{ marginBottom: 8 }}><b>{dateLabel(sel)} に出勤する人</b><span className="sub">{dayRows.length}人</span></div>
               <Timeline rows={dayRows} meId={u.id} />
-              <DaySlots slots={daySlots} past={sel <= now} canAdd={editable && !meSel} /></div>
+              <DaySlots slots={daySlots} canAdd={editable && !meSel} /></div>
             <h2 className="sec">自分の{m}月の出勤（{mine.length}日）</h2>
             <div className="grid-wrap"><table className="tbl"><tbody>
               {mine.map((r) => {
@@ -91,7 +92,7 @@ export default async function AllShiftsPage({ searchParams }: { searchParams: Pr
                   <tr key={r.work_date}>
                     <td>{dateLabel(r.work_date)}{lb && <> <span className="nchip">{lb}</span></>}</td>
                     <td className="num" style={{ textAlign: 'right' }}>{t}
-                      {editable && r.work_date > now && <MyShiftEdit date={r.work_date} start={r.start_min} end={r.end_min} label={t} />}</td>
+                      {editable && canSelfEdit(r.work_date, r.start_min) && <MyShiftEdit date={r.work_date} start={r.start_min} end={r.end_min} label={t} until={deadlineText(r.work_date, r.start_min)} />}</td>
                   </tr>
                 );
               })}
@@ -117,7 +118,7 @@ export default async function AllShiftsPage({ searchParams }: { searchParams: Pr
         </div>
       )}
       <p className="sub" style={{ marginTop: 12 }}>スタッフ画面では時給や人件費は表示されません。
-        {editable ? '明日以降の自分のシフトは「変更」「やめる」で変えられます（時間は午前 → 午後の向きだけ・空きのある枠の中だけ）。当日の変更は店長に連絡してください。' : 'シフトの変更は店長に連絡してください。'}</p>
+        {editable ? '自分のシフトは、開始の12時間前まで「変更」「やめる」で変えられます（時間は午前 → 午後の向きだけ・空きのある枠の中だけ）。過ぎたら店長に連絡してください。' : 'シフトの変更は店長に連絡してください。'}</p>
     </div>
   );
 }

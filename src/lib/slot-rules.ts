@@ -77,3 +77,16 @@ export function laterOnly(old: SlotRange, next: SlotRange): string | null {
   if (next.start === old.start && next.end === old.end && !(old.parts && old.parts.length > 1)) return '時間が今と同じです';
   return null;
 }
+
+/** スタッフが自分で変えられるのは、シフトが始まる12時間前まで（過ぎたら店長だけ） */
+export const SELF_EDIT_HOURS = 12;
+/** その日・その時刻に始まるシフトを、自分で変えられる最後の時刻（ミリ秒） */
+export function selfEditDeadline(date: string, startMin: number): number {
+  return Date.parse(`${date}T00:00:00+09:00`) + startMin * 60_000 - SELF_EDIT_HOURS * 3_600_000;
+}
+export const canSelfEdit = (date: string, startMin: number, now = Date.now()) => now < selfEditDeadline(date, startMin);
+/** 期限の表示（例：12/9 21:00） */
+export function deadlineText(date: string, startMin: number): string {
+  const d = new Date(selfEditDeadline(date, startMin) + 9 * 3_600_000); // 日本時間の数字にする
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${d.getUTCHours()}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+}

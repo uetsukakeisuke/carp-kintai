@@ -149,13 +149,13 @@ export interface ShiftCell { staff_id: number; work_date: string; start_min: num
 // 分割シフトの列（parts）は db/update-2026-11-17-shifts.sql で足す。足す前でも画面が壊れないよう、
 // 読むときは to_jsonb(行)->'parts'（列がなければ null）、書くときは列があるときだけ書く。
 const partsCol = new Map<string, { ok: boolean; at: number }>();
-async function colsReady(key: string, tables: string[]): Promise<boolean> {
+export async function colsReady(key: string, tables: string[], column = 'parts'): Promise<boolean> {
   const c = partsCol.get(key);
   if (c && (c.ok || Date.now() - c.at < 60_000)) return c.ok;
   let ok = false;
   try {
     const [r] = await sql<{ n: number }[]>`select count(*)::int as n from information_schema.columns
-      where table_schema = current_schema() and table_name = any(${tables}::text[]) and column_name = 'parts'`;
+      where table_schema = current_schema() and table_name = any(${tables}::text[]) and column_name = ${column}`;
     ok = r.n === tables.length;
   } catch { ok = false; }
   partsCol.set(key, { ok, at: Date.now() });

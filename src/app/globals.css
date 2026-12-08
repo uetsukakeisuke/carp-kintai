@@ -1158,3 +1158,8 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
 .slot-tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px }
 .slot-tasks li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline }
 .slot-tasks li.done > span:not(.sub) { text-decoration: line-through; color: var(--muted) }
+.mse-until { margin-right: auto; align-self: center; font-size: 12px }
+.banner.hope-req { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-decoration: none; color: inherit; margin-bottom: 12px }
+.banner.hope-req .btn { flex: none }
+.hp-notice { display: grid; gap: 6px; margin-bottom: 12px }
+.hp-notice-main { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center }
