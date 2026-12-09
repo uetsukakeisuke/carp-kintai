@@ -3,6 +3,8 @@ import Link from '@/components/IntentLink';
 import { listStores, monthBundle } from '@/lib/data';
 import { jstParts } from '@/lib/time';
 import { ShiftBoard } from './ShiftBoard';
+import { listSlots } from '@/lib/slots';
+import { daysInMonth, ymd } from '@/lib/time';
 
 export default async function ShiftsPage({ searchParams }: { searchParams: Promise<{ ym?: string; store?: string }> }) {
   await requireManager(); // ページでも必ず確かめる（画面の枠の確認と並行して描かれるため）
@@ -15,7 +17,7 @@ export default async function ShiftsPage({ searchParams }: { searchParams: Promi
   const def = cm === 12 ? `${cy + 1}-01` : `${cy}-${String(cm + 1).padStart(2, '0')}`;
   const ym = /^\d{4}-\d{2}$/.test(sp.ym ?? '') ? sp.ym! : def;
   const [y, m] = ym.split('-').map(Number);
-  const b = await monthBundle(store.id, y, m);
+  const [b, slots] = await Promise.all([monthBundle(store.id, y, m), listSlots(store.id, ymd(y, m, 1), ymd(y, m, daysInMonth(y, m)))]);
   const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
   const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
   return (
@@ -44,6 +46,7 @@ export default async function ShiftsPage({ searchParams }: { searchParams: Promi
         hopes={b.hopes}
         submitted={b.subs.map((x) => x.staff_id)}
         budgets={b.budgets}
+        slots={slots}
       />
     </>
   );

@@ -10,6 +10,7 @@ import { ShiftImport } from './ShiftImport';
 import { partsOf, partsText, gapsOf, isSplit, type Part } from '@/lib/shift-parts';
 import { periodsOf, periodsLabel } from '@/lib/periods';
 import type { Window } from '@/lib/forecast';
+import { filled as slotFilled, type Slot } from '@/lib/slot-rules';
 
 type Cell = { staff_id: number; work_date: string; start_min: number; end_min: number; parts?: Part[] | null };
 type Sh = { s: number; e: number; parts?: Part[] | null };
@@ -38,7 +39,7 @@ const keepParts = (x: { s: number; e: number; parts?: Part[] | null }) => !!x.pa
 
 export function ShiftBoard(p: {
   store: { id: number; name: string; budget: number[] }; year: number; month: number; status: string;
-  staff: Staff[]; rates: Record<string, WageRate[]>; minWages: MinWage[]; drafts: Cell[]; published: Cell[]; hopes: Cell[]; submitted: number[]; budgets: { work_date: string; amount: number }[];
+  staff: Staff[]; rates: Record<string, WageRate[]>; minWages: MinWage[]; drafts: Cell[]; published: Cell[]; hopes: Cell[]; submitted: number[]; budgets: { work_date: string; amount: number }[]; slots?: Slot[];
 }) {
   const router = useRouter();
   const [toast, toastNode] = useToast();
@@ -102,6 +103,25 @@ export function ShiftBoard(p: {
     }
     return { dayCost, dayN, staffCost, cost, work };
   }, [shifts, p.staff, p.rates]); // eslint-disable-line
+  // 勤務枠ごとの埋まり具合（いま画面にあるシフトで数える）
+  const slotState = useMemo(() => {
+    const by: Record<number, { slot: Slot; n: number }[]> = {};
+    for (const sl of p.slots ?? []) {
+      const d = Number(sl.work_date.slice(8, 10));
+      const ranges = p.staff.map((st) => get(st.id, d)).filter((x): x is Sh => !!x).map((x) => ({ start: x.s, end: x.e, parts: x.parts ?? null }));
+      (by[d] ??= []).push({ slot: sl, n: slotFilled(sl, ranges) });
+    }
+    return by;
+  }, [shifts, p.slots, p.staff]); // eslint-disable-line
+  const shortOf = (d: number) => (slotState[d] ?? []).reduce((a, x) => a + Math.max(0, x.slot.capacity - x.n), 0);
+  const slotTitle = (d: number) => (slotState[d] ?? []).map((x) => `${x.slot.label ? x.slot.label + ' ' : ''}${hm(x.slot.start_min)}〜${hm(x.slot.end_min)}　${x.n}/${x.slot.capacity}人`).join('\n');
+  /** 表の下の「勤務枠」の1マス：足りない人数、埋まっていれば ✓、枠がなければ空 */
+  const slotCell = (d: number) => {
+    const xs = slotState[d]; if (!xs?.length) return { cls: ' zero', text: '' };
+    const sh = shortOf(d);
+    return sh ? { cls: ' over', text: `−${sh}` } : { cls: ' under', text: '✓' };
+  };
+  const hasSlots = (p.slots ?? []).length > 0;
   let budget = 0, filledBudget = 0, overDays = 0, mis = 0, filled = 0;
   for (let d = 1; d <= nd; d++) { budget += budgetOf(d); if (totals.dayCost[d] > 0) { filled++; filledBudget += budgetOf(d); } if (totals.dayCost[d] > budgetOf(d)) overDays++; }
   for (const st of p.staff) for (let d = 1; d <= nd; d++) if (mismatch(st.id, d)) mis++;
@@ -202,6 +222,7 @@ export function ShiftBoard(p: {
                 <button key={x} type="button" className={wd(x) === 6 ? 'sat' : wd(x) === 0 ? 'sun' : ''} aria-pressed={x === d} onClick={() => setSel(x)} id={`ds-${x}`}>
                   <b>{x}</b><small>{WD[wd(x)]}</small>
                   <i className={totals.dayCost[x] > budgetOf(x) ? 'over' : ''}>{totals.dayN[x] ? `${totals.dayN[x]}人` : '—'}</i>
+                  {shortOf(x) > 0 && <i className="over">枠−{shortOf(x)}</i>}
                 </button>
               ))}
             </div>
@@ -214,6 +235,15 @@ export function ShiftBoard(p: {
                 </span>
               </div>
               <div className="daymoney"><span>人件費 <b className={`num${c > bd ? ' bad-t' : ''}`}>{yen(c)}</b></span><span>予算 <b className="num">{yen(bd)}</b></span><span className={c > bd ? 'bad-t' : 'ok-t'}>{c > bd ? '超過' : '残り'} <b className="num">{yen(Math.abs(bd - c))}</b></span></div>
+              {slotState[d]?.length ? (
+                <div className="dslot-sum" aria-label="この日の勤務枠">
+                  {slotState[d].map(({ slot, n }) => (
+                    <span key={slot.id} className={`dslot-chip${n < slot.capacity ? ' short' : ''}`}>
+                      {slot.label && <b>{slot.label}</b>} <span className="num">{hm(slot.start_min)}〜{hm(slot.end_min)}</span> <b className="num">{n}/{slot.capacity}人</b>{n < slot.capacity && <>　あと{slot.capacity - n}人</>}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
               <div className="bars" role="list">
                 <div className="bars-axis" aria-hidden><span />{<div>{ticks.map((h) => <i key={h} style={{ left: `${pct(h * 60)}%` }}>{h}</i>)}</div>}</div>
                 {people.map(({ st, sh, h }) => (
@@ -273,6 +303,7 @@ export function ShiftBoard(p: {
               </tbody>
               <tfoot>
                 <tr><th className="wn">人数</th>{wk.map((d) => <td key={d} className={inM(d) ? '' : 'out'}>{inM(d) ? `${totals.dayN[d]}人` : ''}</td>)}</tr>
+                {hasSlots && <tr><th className="wn">枠の不足</th>{wk.map((d) => { if (!inM(d)) return <td key={d} className="out" />; const c = slotCell(d); return <td key={d} className={c.cls.trim()} title={slotTitle(d)}>{c.text}</td>; })}</tr>}
                 <tr><th className="wn">人件費</th>{wk.map((d) => <td key={d} className={inM(d) ? (totals.dayCost[d] > budgetOf(d) ? 'over' : totals.dayCost[d] ? 'under' : '') : 'out'}>{inM(d) ? (totals.dayCost[d] ? man1(totals.dayCost[d]) : '—') : ''}</td>)}</tr>
               </tfoot>
             </table>
@@ -294,11 +325,12 @@ export function ShiftBoard(p: {
                   <b className="num">{d}</b>
                   <span className="mn">{totals.dayN[d] ? `${totals.dayN[d]}人` : '—'}</span>
                   <span className="mm num">{c ? man1(c) : ''}</span>
+                  {slotState[d]?.length ? <span className={`mslot${shortOf(d) ? ' short' : ''}`}>{shortOf(d) ? `枠−${shortOf(d)}` : '枠✓'}</span> : null}
                 </button>
               );
             })}
           </div>
-          <p className="sub" style={{ margin: '8px 0 0' }}>各日の人数と予定人件費（万円）。赤は日予算超過、緑は予算内。日付を押すとその日の配置を表示します。</p>
+          <p className="sub" style={{ margin: '8px 0 0' }}>各日の人数と予定人件費（万円）。赤は日予算超過、緑は予算内。{hasSlots && '「枠−1」は勤務枠があと1人足りない日。'}日付を押すとその日の配置を表示します。</p>
         </div>
         {/* PC：スタッフ×日の表（全日が入る幅に） */}
         <div className="only-pc">
@@ -330,6 +362,7 @@ export function ShiftBoard(p: {
               </tbody>
               <tfoot>
                 <tr><th className="sc">人数</th>{days.map((d) => <td key={d} className={`f${totals.dayN[d] ? '' : ' zero'}`}>{totals.dayN[d]}人</td>)}<td className="tot" /></tr>
+                {hasSlots && <tr><th className="sc">勤務枠の不足（人）</th>{days.map((d) => { const c = slotCell(d); return <td key={d} className={`f${c.cls}`} title={slotTitle(d)}>{c.text}</td>; })}<td className="tot"><small>{days.reduce((a, d) => a + shortOf(d), 0)}人不足</small></td></tr>}
                 <tr><th className="sc">予定人件費（万）</th>{days.map((d) => <td key={d} className={`f${totals.dayCost[d] > budgetOf(d) ? ' over' : totals.dayCost[d] ? '' : ' zero'}`}>{totals.dayCost[d] ? man1(totals.dayCost[d]) : '—'}</td>)}<td className="tot"><b>{yen(totals.cost)}</b></td></tr>
                 <tr><th className="sc">日予算との差（万）</th>{days.map((d) => { const c = totals.dayCost[d], b = budgetOf(d), df = b - c; return <td key={d} className={`f${c === 0 ? ' zero' : df < 0 ? ' over' : ' under'}`}>{c === 0 ? man1(b) : (df < 0 ? '−' : '+') + man1(Math.abs(df))}</td>; })}<td className="tot"><small>{yen(budget - totals.cost)}</small></td></tr>
               </tfoot>
@@ -356,6 +389,7 @@ export function ShiftBoard(p: {
               <div className={`hopebox ${h ? 'ok' : 'ng'}`}>{h ? `出勤希望：${hopeText(h)}` : submittedSet.has(st.id) ? 'この日は出勤希望がありません' : '希望が未提出です'}</div>
               <div className="pats">
                 {h && <button onClick={() => setEd({ ...ed, s: h.s, e: h.e, parts: h.parts ?? null })}><b>希望どおり</b><span className="num">{h.parts && periodsOf(h.parts) ? periodsLabel(periodsOf(h.parts)!) : `${hs(h.s)}-${hs(h.e)}`}</span></button>}
+                {(slotState[ed.d] ?? []).map(({ slot, n }) => <button key={`sl${slot.id}`} className="pat-slot" onClick={() => setEd({ ...ed, s: slot.start_min, e: slot.end_min, parts: null })}><b>{slot.label || '勤務枠'}（{n}/{slot.capacity}）</b><span className="num">{hs(slot.start_min)}-{hs(slot.end_min)}</span></button>)}
                 {PATTERNS.map((pt) => <button key={pt.n} onClick={() => setEd({ ...ed, s: pt.s, e: pt.e })}><b>{pt.n}</b><span className="num">{hs(pt.s)}-{hs(pt.e)}</span></button>)}
               </div>
               <div className="row">

@@ -11,6 +11,8 @@ import { sql } from '@/lib/db';
 import { ledgerBrief } from '@/lib/brief-data';
 import { LedgerBrief } from '@/components/LedgerBrief';
 import { partsText, isSplit } from '@/lib/shift-parts';
+import { listSlots } from '@/lib/slots';
+import { filled, canSelfEdit } from '@/lib/slot-rules';
 
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ ym?: string; d?: string }> }) {
   const u = await requireUser();
@@ -21,14 +23,21 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const nd = daysInMonth(y, m), from = ymd(y, m, 1), to = ymd(y, m, nd);
   const sel = sp.d && sp.d.startsWith(ym) ? sp.d : now.date.startsWith(ym) ? now.date : from;
   const storeId = u.store_id ?? (await storeOf(u.id));
-  const [punches, shifts, reqs, tasks, ledger, crew] = await Promise.all([
+  const [punches, shifts, reqs, tasks, ledger, crew, slots, storeShifts] = await Promise.all([
     punchesBetween(from, to, u.id), publishedShifts(from, to, { staffId: u.id }), listCorrections({ staffId: u.id }),
     storeId ? tasksOfStore(storeId, from, to) : Promise.resolve([]), ledgerBrief(),
     // 選んだ日に出勤する人（みんなのシフトと同じ内容。時給などは出さない）
     storeId ? sql<{ staff_id: number; name: string; start_min: number; end_min: number }[]>`
       select p.staff_id, s.name, p.start_min, p.end_min from published_shifts p join staff s on s.id = p.staff_id
       where p.store_id = ${storeId} and p.work_date = ${sel} order by p.start_min, p.end_min, s.sort, s.id` : Promise.resolve([]),
+    storeId ? listSlots(storeId, from, to) : Promise.resolve([]),
+    storeId ? publishedShifts(from, to, { storeId }) : Promise.resolve([]),
   ]);
+  // 勤務枠：その日の枠と、公開されたシフトで数えた人数
+  const slotsOn = (k: string) => slots.filter((x) => x.work_date === k).map((x) => ({
+    x, n: filled(x, storeShifts.filter((r) => r.work_date === k).map((r) => ({ start: r.start_min, end: r.end_min, parts: r.parts }))),
+  }));
+  const openOn = (k: string) => (k < now.date ? 0 : slotsOn(k).filter((o) => canSelfEdit(k, o.x.start_min)).reduce((a, o) => a + Math.max(0, o.x.capacity - o.n), 0));
   // 予定表は「全体 → 自分 → ほかの人」の順に並べる（カレンダーのマスには先頭の1件を出す）
   const rank = (t: { staff_id: number | null }) => (t.staff_id === null ? 0 : t.staff_id === u.id ? 1 : 2);
   const dayTasks = (k: string) => tasks.filter((t) => t.work_date === k).sort((a, b) => rank(a) - rank(b));
@@ -67,6 +76,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           );
         })()}
         {(() => { const dt = dayTasks(k); return dt.length > 0 && <span className="ctk" title={dt.map((t) => t.title).join('\n')}><span className="ctk-n">予定{dt.length}</span><span className="ctk-t">{dt[0].title}</span>{dt.length > 1 && <span className="ctk-more">ほか{dt.length - 1}件</span>}</span>; })()}
+        {(() => { const o = openOn(k); return o > 0 ? <span className="cslot">空き{o}</span> : null; })()}
         {badge}
       </Link>,
     );
@@ -125,6 +135,15 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             <div className="cdsec-h">予定表</div>
             <TaskList key={sel} items={selTasks.map(toItem)} meId={u.id} canCheck={sel <= now.date && sel >= addDays(now.date, -1)} empty="予定表に書かれた予定はありません。" />
           </div>
+          {slotsOn(sel).length > 0 && (
+            <div className="cdsec">
+              <div className="cdsec-h">勤務枠</div>
+              <div className="cdcrew">{slotsOn(sel).map(({ x, n }) => (
+                <span key={x.id} className={`nchip${n < x.capacity ? ' cslot-open' : ''}`}>{x.label && <b>{x.label}</b>} <span className="num">{hm(x.start_min)}〜{hm(x.end_min)}</span> <span className="num">{n}/{x.capacity}人</span></span>
+              ))}</div>
+              {sel >= now.date && <p className="sub" style={{ margin: '6px 0 0' }}>空きのある枠には <Link href={`/me/shifts?ym=${ym}&d=${sel}`}>シフト表</Link> から入れます（公開前の月は <Link href={`/me/hopes?ym=${ym}`}>シフト希望</Link> から）。</p>}
+            </div>
+          )}
           <div className="cdsec">
             <div className="cdsec-h">出勤する人</div>
             {crew.length
