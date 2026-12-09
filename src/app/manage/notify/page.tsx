@@ -1,13 +1,15 @@
 import { requireAdmin } from '@/lib/auth';
 import { sql } from '@/lib/db';
-import { notifyReady, notifyKeys, APP_ORIGIN } from '@/lib/notify';
+import { notifyReady, notifyKeys, APP_ORIGIN, mailTo } from '@/lib/notify';
+import { vacancyReady } from '@/lib/slots';
+import { MailToForm } from './WebhookForm';
 import { WebhookForm } from './WebhookForm';
 import { PushToggle } from '@/components/PushToggle';
 
 export const dynamic = 'force-dynamic';
 const dt = (d: Date) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(d));
 const KIND: Record<string, string> = {
-  hope_request: '希望の提出依頼', hope_reminder: '希望の締切前', vacancy: '空きが出ました', shift_change: 'スタッフのシフト変更',
+  hope_request: '希望の提出依頼', hope_reminder: '希望の締切前', vacancy: '欠員・空き', shift_change: 'スタッフのシフト変更',
   correction_request: '打刻の修正申請', correction_result: '修正申請の結果', shift_published: 'シフトの公開', test: '試し',
 };
 
@@ -16,7 +18,7 @@ export default async function NotifyPage() {
   if (!(await notifyReady())) return (
     <div className="narrow"><div className="banner warn"><span><b>データベースの準備がまだです。</b>　Supabase の SQL Editor で <code>db/update-2026-12-09-notify.sql</code> を実行すると、この画面が使えるようになります。</span></div></div>
   );
-  const keys = await notifyKeys();
+  const [keys, mail, vReady] = await Promise.all([notifyKeys(), mailTo(), vacancyReady()]);
   const [[c], log] = await Promise.all([
     sql<{ people: number; devices: number; total: number }[]>`select count(distinct p.staff_id)::int as people, count(*)::int as devices,
       (select count(*)::int from staff where active) as total from push_subscriptions p join staff s on s.id = p.staff_id and s.active`,
@@ -26,7 +28,7 @@ export default async function NotifyPage() {
   return (
     <div className="narrow" style={{ display: 'grid', gap: 14 }}>
       <p className="sub" style={{ margin: '-6px 0 0' }}>
-        アプリのお知らせを、スマホのポップアップ（通知）と公式LINE「AI工場長」に送ります。送るのは「シフト希望の提出依頼（毎月○日の朝9時・締切2日前）」「空きが出ました」「シフトの公開・更新」「打刻の修正申請とその結果」「スタッフによるシフト変更（管理者あて）」です。時給・給与の金額は送りません。
+        アプリのお知らせを、スマホのポップアップ（通知）と公式LINE「AI工場長」に送ります。送るのは「シフト希望の提出依頼（毎月○日の朝9時・締切2日前）」「欠員が出ました（管理者にはメールも）」「シフトの公開・更新」「打刻の修正申請とその結果」「スタッフによるシフト変更（管理者あて）」です。時給・給与の金額は送りません。
       </p>
       <section className="card">
         <b>スマホの通知（ポップアップ）</b>
@@ -37,6 +39,15 @@ export default async function NotifyPage() {
         <b>公式LINE「AI工場長」への送信</b>
         <p className="sub" style={{ margin: '6px 0 10px' }}>AI工場長の受け取り口のURL（三浦さんに聞く）を入れて保存すると、お知らせのたびにそのURLへ内容（JSON）を送ります。誰あての知らせかは名前と従業員コードで送るので、LINEの誰に送るかはAI工場長側で決めます。</p>
         <WebhookForm url={keys?.webhook_url ?? ''} secret={keys?.webhook_secret ?? null} origin={APP_ORIGIN} />
+      </section>
+      <section className="card">
+        <b>欠員のメール（Gmail）</b>
+        {!vReady ? <p className="sub" style={{ margin: '6px 0 0' }}>使うには、Supabase の SQL Editor で <code>db/update-2026-12-09-vacancy.sql</code> を実行してください。</p> : (
+          <>
+            <p className="sub" style={{ margin: '6px 0 10px' }}>スタッフがシフトをやめて欠員が出たとき、このアドレスにもメールで知らせます。メールは「給与明細」画面の Google Apps Script（info@ のアカウント）が5分ごとに Gmail から送ります。スクリプトを貼り直して <code>setup</code> を1回実行してください。</p>
+            <MailToForm value={mail ?? ''} />
+          </>
+        )}
       </section>
       <section className="card">
         <b>最近送った通知</b>

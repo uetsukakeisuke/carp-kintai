@@ -1,6 +1,6 @@
 // Gmail に届いた給与明細PDFをアプリへ送る Google Apps Script（script.google.com に貼り付けて使う）
 export function gasScript(appUrl: string, secret: string) {
-  return `// カープ勤怠：アクトヴィジョンの給与明細メールを自動で取り込む
+  return `// カープ勤怠：アクトヴィジョンの給与明細メールを自動で取り込む／アプリからのお知らせ（欠員など）を Gmail で送る
 // 1時間ごとに Gmail を確認し、まだ取り込んでいない「給与明細」のPDFをアプリに送ります。
 // 旧アドレス（info@carpag.net）から転送された明細も取り込みます。
 const APP_URL = '${appUrl}/api/payslips/import';
@@ -32,11 +32,23 @@ function importPayslips() {
   }
 }
 
-// 最初に1回だけ実行：1時間ごとの自動実行を登録して、その場で1回取り込む
+// アプリからのお知らせメール（欠員など）を Gmail で送る（5分ごと）
+function sendAppMails() {
+  const res = UrlFetchApp.fetch('${appUrl}/api/notify/mails', { headers: { 'x-import-secret': SECRET }, muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) { console.log('mails → ' + res.getResponseCode()); return; }
+  const mails = JSON.parse(res.getContentText()).mails || [];
+  mails.forEach(function (m) { GmailApp.sendEmail(m.to, m.subject, m.body, { name: 'カープ勤怠' }); });
+  if (mails.length) console.log('送ったメール：' + mails.length + '通');
+}
+
+// 最初に1回だけ実行：自動実行を登録して、その場で1回ずつ動かす
+// （給与明細の取り込み＝1時間ごと、お知らせメール＝5分ごと）
 function setup() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('importPayslips').timeBased().everyHours(1).create();
+  ScriptApp.newTrigger('sendAppMails').timeBased().everyMinutes(5).create();
   importPayslips();
+  sendAppMails();
 }
 `;
 }

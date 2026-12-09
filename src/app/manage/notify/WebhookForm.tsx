@@ -1,7 +1,7 @@
 'use client';
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { saveWebhookAction, renewWebhookSecretAction, testWebhookAction } from '@/app/actions';
+import { saveWebhookAction, renewWebhookSecretAction, testWebhookAction, saveMailToAction } from '@/app/actions';
 import { useToast } from '@/components/Toast';
 import { call, timedOut } from '@/lib/call';
 
@@ -39,6 +39,20 @@ export function WebhookForm({ url, secret, origin }: { url: string; secret: stri
         </>
       )}
       <p className="sub" style={{ margin: 0 }}>受け取り方の説明は「AI工場長 連携仕様書」にあります。送信元：{origin}</p>
+      {node}
+    </div>
+  );
+}
+
+export function MailToForm({ value }: { value: string }) {
+  const [v, setV] = useState(value);
+  const [pending, start] = useTransition();
+  const [toast, node] = useToast();
+  return (
+    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+      <label htmlFor="mail-to" className="sub" style={{ flexBasis: '100%' }}>送り先のメールアドレス</label>
+      <input id="mail-to" className="in" type="email" style={{ flex: '1 1 260px', minWidth: 0 }} value={v} placeholder="例：info@（会社のアドレス）" onChange={(e) => setV(e.target.value)} />
+      <button className="btn primary" disabled={pending || v === value} onClick={() => start(async () => { const r = await call(() => saveMailToAction(v)); toast(r.ok ? r.message ?? '保存しました' : r.error); })}>保存</button>
       {node}
     </div>
   );

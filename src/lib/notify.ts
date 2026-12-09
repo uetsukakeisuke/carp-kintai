@@ -48,6 +48,8 @@ export type Msg = {
   to: To;
   key?: string; // 同じ鍵の通知は1回だけ送る
   data?: Record<string, unknown>;
+  mail?: boolean; // 管理者あてのメール（Gmail）にも送る
+  mailNote?: string; // メールにだけ書き足す一文（例：誰がやめたか）
 };
 type Person = { id: number; name: string; role: string; store_id: number | null; payroll_code: string | null };
 
@@ -90,9 +92,9 @@ export function notifyLater(msg: Msg) {
 
 async function deliver(keys: Keys, msg: Msg) {
   const people = await recipients(msg.to);
-  if (!people.length) return { recipients: 0, pushed: 0, webhook: null };
+  if (!people.length) { if (msg.mail) await queueMail(msg, msg.url.startsWith('http') ? msg.url : APP_ORIGIN + msg.url); return { recipients: 0, pushed: 0, webhook: null }; }
   const url = msg.url.startsWith('http') ? msg.url : APP_ORIGIN + msg.url;
-  const [pushed, webhook] = await Promise.all([push(keys, people, msg, url), hook(keys, people, msg, url)]);
+  const [pushed, webhook] = await Promise.all([push(keys, people, msg, url), hook(keys, people, msg, url), msg.mail ? queueMail(msg, url) : null]);
   return { recipients: people.length, pushed, webhook };
 }
 
@@ -145,4 +147,26 @@ export async function saveSubscription(staffId: number, sub: { endpoint: string;
 }
 export async function deleteSubscription(staffId: number, endpoint: string) {
   await sql`delete from push_subscriptions where staff_id = ${staffId} and endpoint = ${endpoint}`;
+}
+
+// ---------------- 管理者あてのメール（Gmail） ----------------
+// アプリから直接メールは送らず、送る内容をためておく。info@ の Google Apps Script が数分ごとに取りに来て Gmail で送る。
+export async function mailTo(): Promise<string | null> {
+  try {
+    const [r] = await sql<{ m: string | null }[]>`select to_jsonb(n)->>'mail_to' as m from notify_settings n where id = 1`;
+    return r?.m || null;
+  } catch { return null; }
+}
+async function queueMail(msg: Msg, url: string) {
+  const to = await mailTo();
+  if (!to) return;
+  try {
+    await sql`insert into notify_mail (to_addr, subject, body) values (${to}, ${`【カープ勤怠】${msg.title}`}, ${`${msg.body}${msg.mailNote ? `\n${msg.mailNote}` : ''}\n\n${url}\n\n（カープ勤怠から自動で送っています）`})`;
+  } catch { /* 表がまだない（SQL の実行前） */ }
+}
+/** Apps Script が取りに来る：まだ送っていないメールを渡し、渡したものは送った扱いにする */
+export async function takeMails(limit = 20) {
+  return sql<{ id: string; to_addr: string; subject: string; body: string }[]>`
+    update notify_mail set sent_at = now() where id in (select id from notify_mail where sent_at is null order by id limit ${limit} for update skip locked)
+    returning id, to_addr, subject, body`;
 }

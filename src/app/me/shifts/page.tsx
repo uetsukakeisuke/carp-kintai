@@ -33,7 +33,7 @@ export default async function AllShiftsPage({ searchParams }: { searchParams: Pr
   // 同じ枠のお知らせは新しい1件だけ。埋まった・なくなった枠は、まだ見ていないときだけ出す
   const noticeView = notices
     .map((n) => ({ id: n.id, slotId: n.slot_id, date: n.work_date, start: n.start_min, end: n.end_min, label: n.label, open: n.open, mine: n.mine, late: !canSelfEdit(n.work_date, n.start_min), isNew: !n.mine && new Date(n.created_at).getTime() > seenAt }))
-    .filter((n, i, a) => a.findIndex((x) => (x.slotId ?? -x.id) === (n.slotId ?? -n.id)) === i)
+    .filter((n, i, a) => a.findIndex((x) => (x.slotId ?? -x.id) === (n.slotId ?? -n.id)) === i) // 枠のある空きは枠ごとに1件
     .filter((n) => (n.open ?? 0) > 0 || n.isNew)
     .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
   const open = !!period && period.status !== 'draft'; // 公開済みの月だけ、自分で変えられる

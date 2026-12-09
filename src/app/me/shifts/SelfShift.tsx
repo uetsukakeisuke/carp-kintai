@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { selfAddShiftAction, selfChangeShiftAction, selfDeleteShiftAction, markNoticesSeenAction } from '@/app/actions';
+import { selfAddShiftAction, selfChangeShiftAction, selfDeleteShiftAction, markNoticesSeenAction, selfTakeNoticeAction } from '@/app/actions';
 import { useToast } from '@/components/Toast';
 import { call, timedOut } from '@/lib/call';
 
@@ -41,7 +41,7 @@ export function Notices({ items, myDates }: { items: NoticeView[]; myDates: stri
   if (!items.length) return null;
   return (
     <div className="card notices">
-      <div className="row" style={{ marginBottom: 6 }}><b>空きが出ました</b><span className="sub">早い者勝ちです</span></div>
+      <div className="row" style={{ marginBottom: 6 }}><b>欠員・空きが出ました</b><span className="sub">早い者勝ちです</span></div>
       {items.map((n) => {
         const iWork = myDates.includes(n.date);
         return (
@@ -52,11 +52,11 @@ export function Notices({ items, myDates }: { items: NoticeView[]; myDates: stri
             </div>
             <div className="nt-act">
               {n.open === null ? <span className="sub">枠がなくなりました</span>
-                : n.open <= 0 ? <span className="sub">埋まりました</span>
+                : n.open <= 0 ? <span className="sub">{n.slotId ? '埋まりました' : 'ほかの人が入りました'}</span>
                 : n.late ? <span className="sub">空き{n.open}人・受付終了（開始12時間前を過ぎました）</span>
                 : n.mine ? <span className="sub">あなたが空けた枠（空き{n.open}人）</span>
                 : iWork ? <span className="sub">空き{n.open}人・この日は出勤予定あり</span>
-                : <><span className="ok-t sub">空き{n.open}人</span><button className="btn primary" disabled={pending} onClick={() => run(() => selfAddShiftAction(n.slotId!))}>入る</button></>}
+                : <><span className="ok-t sub">空き{n.open}人</span><button className="btn primary" disabled={pending} onClick={() => run(() => (n.slotId ? selfAddShiftAction(n.slotId) : selfTakeNoticeAction(n.id)))}>入る</button></>}
             </div>
           </div>
         );
@@ -109,7 +109,7 @@ export function MyShiftEdit({ date, start, end, label, until }: { date: string; 
   if (mode === 'delete') return (
     <div className="mse-box">
       <p style={{ margin: 0 }}><b>{dl(date)} {label}</b> のシフトをやめますか？</p>
-      <p className="sub" style={{ margin: 0 }}>空いた枠は「空きが出ました」として全員にお知らせされます。やめられるのは {until} まで（開始の12時間前）です。</p>
+      <p className="sub" style={{ margin: 0 }}>空いた時間は「欠員が出ました」として全員にお知らせ（ポップアップ・アプリ内）され、管理者にもメールが届きます。やめられるのは {until} まで（開始の12時間前）です。</p>
       <div className="actions">
         <button className="btn" onClick={close}>戻る</button>
         <button className="btn danger" disabled={pending} onClick={() => run(() => selfDeleteShiftAction(date), close)}>やめる</button>

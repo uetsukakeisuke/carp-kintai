@@ -59,7 +59,7 @@ export default async function SlotsPage({ searchParams }: { searchParams: Promis
         <>
           <p className="sub" style={{ marginTop: 0 }}>
             日ごと・時間帯ごとに「何人まで」の枠を作ると、スタッフはシフトが公開された月について、シフト開始の12時間前まで自分で <b>空きのある枠に入る・時間を変える（始まり・終わりとも前後どちらにも）・やめる</b> ができます。
-            やめて空きが出ると、スタッフ全員のシフト表に「空きが出ました」と出ます。変更はすぐシフト（公開済み・下書きの両方）に入り、下の「スタッフによる変更」に残ります。12時間前を過ぎたら、変更は「シフト作成」から店長・管理者だけができます。
+            やめて欠員が出ると、スタッフ全員のシフト表に「欠員・空きが出ました」と出て、通知（ポップアップ）も届きます。枠のない日にやめた分も、同じ時間で入れる欠員として出ます。変更はすぐシフト（公開済み・下書きの両方）に入り、下の「スタッフによる変更」に残ります。12時間前を過ぎたら、変更は「シフト作成」から店長・管理者だけができます。
           </p>
           {(!period || period.status === 'draft') && <div className="banner warn"><span>{m}月のシフトはまだ公開されていません。公開するまで、スタッフは自分で変えられません（枠は先に作っておけます）。</span></div>}
           <SlotBoard storeId={store.id} year={y} month={m} slots={view} info={info} ledgerAt={ledger ? ledger.at.toISOString() : null} today={now} />

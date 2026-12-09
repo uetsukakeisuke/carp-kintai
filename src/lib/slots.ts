@@ -1,7 +1,8 @@
 import 'server-only';
 import { sql, audit } from './db';
-import { LOCK, monthKey, partsReady, readParts } from './data';
-import { checkMove, laterOnly, slotName, filled, canSelfEdit, deadlineText, SELF_EDIT_HOURS, type Slot, type SlotRange } from './slot-rules';
+import { LOCK, monthKey, partsReady, readParts, colsReady } from './data';
+import { checkMove, laterOnly, slotName, filled, canSelfEdit, deadlineText, SELF_EDIT_HOURS, segmentsOf, subtract, type Slot, type SlotRange } from './slot-rules';
+import type { Part } from './shift-parts';
 import { jstParts, dateLabel, hm } from './time';
 import { notifyLater } from './notify';
 
@@ -18,6 +19,8 @@ export async function slotsReady(): Promise<boolean> {
   ready = { ok, at: Date.now() };
   return ok;
 }
+/** 枠のない日の欠員（やめた分）にも「空きが出ました」を出し、誰かが入ったら印をつける列（db/update-2026-12-09-vacancy.sql） */
+export const vacancyReady = () => colsReady('vacancy', ['shift_notices'], 'taken_by');
 export const NEED_SLOTS_SQL = 'データベースの準備がまだです。Supabase の SQL Editor で db/update-2026-11-18-slots.sql を実行してください';
 
 export async function listSlots(storeId: number, from: string, to: string): Promise<Slot[]> {
@@ -54,14 +57,15 @@ export type MoveResult = { ok: true; message: string } | { ok: false; error: str
  * next：入る・変えたあとの時間（null ならやめる）。
  * 公開済みのシフトと下書きの両方を同じ内容にする（店長があとで公開し直しても消えないように）。
  */
-export async function moveMyShift(staffId: number, storeId: number, date: string, next: { start: number; end: number } | null, mode: 'add' | 'change' | 'delete'): Promise<MoveResult> {
+export async function moveMyShift(staffId: number, storeId: number, date: string, next: { start: number; end: number } | null, mode: 'add' | 'change' | 'delete', noticeId?: number): Promise<MoveResult> {
   if (!(await slotsReady())) return { ok: false, error: NEED_SLOTS_SQL };
   const today = jstParts().date;
   if (date < today) return { ok: false, error: '過ぎた日のシフトは変えられません' };
   const late = (start: number) => ({ ok: false as const, error: `シフト開始の${SELF_EDIT_HOURS}時間前（${deadlineText(date, start)}）を過ぎたため、自分では変えられません。店長に連絡してください` });
   if (mode === 'add' && next && !canSelfEdit(date, next.start)) return late(next.start);
   const [y, m] = date.split('-').map(Number);
-  const withP = await partsReady();
+  const [withP, withV] = await Promise.all([partsReady(), vacancyReady()]);
+  let gaps: Part[] = []; // 枠のない日にやめた・短くした時間（欠員）
   let log: unknown = null;
   let freedOut: { slot: Slot; open: number }[] = [];
   let before: Cell | null = null, after: Cell | null = null;
@@ -84,8 +88,21 @@ export async function moveMyShift(staffId: number, storeId: number, date: string
       if (!canSelfEdit(date, next.start)) return late(next.start); // 早めた始まりも12時間より先
     }
     const nxt: Cell | null = next ? { start: next.start, end: next.end, parts: null } : null;
-    const c = checkMove(old, nxt, slots, others);
+    // 枠のない日の欠員に入る：その欠員の時間ちょうどで、まだ誰も入っていなければよい（早い者勝ち）
+    let take: number | null = null;
+    if (noticeId) {
+      if (!withV) return { ok: false, error: 'データベースの準備がまだです。管理者に連絡してください' };
+      const [n] = await tx<{ id: string; start_min: number; end_min: number; taken: string | null }[]>`
+        select id, start_min, end_min, to_jsonb(n)->>'taken_by' as taken from shift_notices n
+        where id = ${noticeId} and store_id = ${storeId} and work_date = ${date} and slot_id is null for update`;
+      if (!n) return { ok: false, error: 'この欠員のお知らせは見つかりません。画面を開き直してください' };
+      if (n.taken) return { ok: false, error: 'ほかの人がすでに入りました' };
+      if (!nxt || nxt.start !== n.start_min || nxt.end !== n.end_min) return { ok: false, error: '欠員の時間と合いません。画面を開き直してください' };
+      take = Number(n.id);
+    }
+    const c = take && !slots.length ? { ok: true as const, freed: [] } : checkMove(old, nxt, slots, others);
     if (!c.ok) return c;
+    if (!slots.length && old) gaps = subtract(segmentsOf(old), segmentsOf(nxt)).filter(([s, e]) => e - s >= 30);
 
     if (!nxt) {
       await tx`delete from published_shifts where staff_id = ${staffId} and work_date = ${date}`;
@@ -103,21 +120,27 @@ export async function moveMyShift(staffId: number, storeId: number, date: string
       values (${storeId}, ${staffId}, ${date}, ${mode}, (${js(old)}::text)::jsonb, (${js(nxt)}::text)::jsonb)`;
     for (const f of c.freed) await tx`insert into shift_notices (store_id, work_date, slot_id, start_min, end_min, label, by_staff)
       values (${storeId}, ${date}, ${f.slot.id}, ${f.slot.start_min}, ${f.slot.end_min}, ${f.slot.label}, ${staffId})`;
+    if (withV) {
+      for (const [s, e] of gaps) await tx`insert into shift_notices (store_id, work_date, slot_id, start_min, end_min, label, by_staff) values (${storeId}, ${date}, null, ${s}, ${e}, '', ${staffId})`;
+      if (take) await tx`update shift_notices set taken_by = ${staffId} where id = ${take}`;
+    } else gaps = [];
     log = { storeId, date, before: old, after: nxt };
     freedOut = c.freed; before = old; after = nxt;
     const d = dateLabel(date);
     const msg = mode === 'delete' ? `${d} のシフトをやめました` : mode === 'add' ? `${d} ${hm(nxt!.start)}〜${hm(nxt!.end)} に入りました` : `${d} を ${hm(nxt!.start)}〜${hm(nxt!.end)} に変えました`;
-    return { ok: true, message: msg + (c.freed.length ? `。${c.freed.map((f) => slotName(f.slot)).join('、')} に空きが出たことを全員にお知らせしました` : '') };
+    const told = [...c.freed.map((f) => slotName(f.slot)), ...gaps.map(([s, e]) => `${hm(s)}〜${hm(e)}`)];
+    return { ok: true, message: msg + (told.length ? `。${told.join('、')} に空きが出たことを全員にお知らせしました` : '') };
   });
   if (log) await audit(staffId, 'shift_self_' + mode, log); // 記録は順番待ちが終わってから（接続を2本同時に使わないため）
   if (res.ok) {
     const d = dateLabel(date), ym = date.slice(0, 7);
     const [me] = await sql<{ name: string }[]>`select name from staff where id = ${staffId}`;
-    if (freedOut.length) notifyLater({
-      kind: 'vacancy', title: '空きが出ました',
-      body: `${d} ${freedOut.map((f) => `${slotName(f.slot)}（あと${f.open}人）`).join('、')}。シフト表から入れます（早い者勝ち）`,
-      url: `/me/shifts?ym=${ym}&d=${date}`, to: { storeStaff: storeId, except: staffId },
-      data: { date, slots: freedOut.map((f) => ({ id: f.slot.id, label: f.slot.label, start: hm(f.slot.start_min), end: hm(f.slot.end_min), open: f.open })) },
+    const parts = [...freedOut.map((f) => `${slotName(f.slot)}（あと${f.open}人）`), ...gaps.map(([s, e]) => `${hm(s)}〜${hm(e)}（1人）`)];
+    if (parts.length) notifyLater({
+      kind: 'vacancy', title: '欠員が出ました',
+      body: `${d} ${parts.join('、')}。シフト表から入れます（早い者勝ち）`,
+      url: `/me/shifts?ym=${ym}&d=${date}`, to: { storeStaff: storeId, except: staffId }, mail: true, mailNote: `やめた人：${me?.name ?? ''}さん`,
+      data: { date, by: me?.name ?? null, slots: freedOut.map((f) => ({ id: f.slot.id, label: f.slot.label, start: hm(f.slot.start_min), end: hm(f.slot.end_min), open: f.open })), gaps: gaps.map(([s, e]) => ({ start: hm(s), end: hm(e) })) },
     });
     const t = (x: Cell | null) => (x ? `${hm(x.start)}〜${hm(x.end)}` : '');
     notifyLater({
@@ -137,8 +160,8 @@ export type Notice = { id: number; slot_id: number | null; work_date: string; st
 export async function listNotices(storeId: number, meId: number): Promise<Notice[]> {
   if (!(await slotsReady())) return [];
   const today = jstParts().date;
-  const ns = await sql<{ id: string | number; work_date: string; slot_id: number | null; start_min: number; end_min: number; label: string; created_at: Date; by_staff: number | null }[]>`
-    select id, work_date, slot_id, start_min, end_min, label, created_at, by_staff from shift_notices
+  const ns = await sql<{ id: string | number; work_date: string; slot_id: number | null; start_min: number; end_min: number; label: string; created_at: Date; by_staff: number | null; taken: string | null }[]>`
+    select id, work_date, slot_id, start_min, end_min, label, created_at, by_staff, to_jsonb(n)->>'taken_by' as taken from shift_notices n
     where store_id = ${storeId} and work_date >= ${today} and created_at > now() - interval '30 days' order by created_at desc limit 30`;
   if (!ns.length) return [];
   const dates = [...new Set(ns.map((n) => n.work_date))];
@@ -148,7 +171,8 @@ export async function listNotices(storeId: number, meId: number): Promise<Notice
   ]);
   return ns.map((n) => {
     const s = slots.find((x) => x.id === n.slot_id);
-    const open = s ? s.capacity - filled(s, shifts.filter((r) => r.work_date === n.work_date).map(cellOf)) : null;
+    // 枠のある空き＝いまの空き人数。枠のない日の欠員＝まだ誰も入っていなければ1人
+    const open = n.slot_id === null ? (n.taken ? 0 : 1) : s ? s.capacity - filled(s, shifts.filter((r) => r.work_date === n.work_date).map(cellOf)) : null;
     return { id: Number(n.id), slot_id: s ? s.id : null, work_date: n.work_date, start_min: n.start_min, end_min: n.end_min, label: n.label, created_at: n.created_at, open, mine: n.by_staff === meId };
   });
 }

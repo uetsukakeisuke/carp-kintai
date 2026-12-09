@@ -247,6 +247,16 @@ export async function selfAddShiftAction(slotId: number): Promise<Result> {
   if (s.store_id !== u.store_id) return { ok: false, error: 'ほかの店舗の枠には入れません' };
   return afterSelfMove(await moveMyShift(u.id, s.store_id, s.work_date, { start: s.start_min, end: s.end_min }, 'add'));
 }
+/** 枠のない日の欠員に入る（やめた人の時間そのままで） */
+export async function selfTakeNoticeAction(noticeId: number): Promise<Result> {
+  const u = await requireUser();
+  if (!(await slotsReady())) return { ok: false, error: NEED_SLOTS_SQL };
+  const [n] = await sql<{ store_id: number; work_date: string; start_min: number; end_min: number }[]>`
+    select store_id, work_date, start_min, end_min from shift_notices where id = ${Number(noticeId)} and slot_id is null`;
+  if (!n) return { ok: false, error: 'この欠員のお知らせは見つかりません。画面を開き直してください' };
+  if (n.store_id !== u.store_id) return { ok: false, error: 'ほかの店舗の欠員には入れません' };
+  return afterSelfMove(await moveMyShift(u.id, n.store_id, n.work_date, { start: n.start_min, end: n.end_min }, 'add', Number(noticeId)));
+}
 /** 自分のシフトの時間を変える（始まりも終わりも、早めても遅らせてもよい） */
 export async function selfChangeShiftAction(date: string, start: number, end: number): Promise<Result> {
   const u = await requireUser();
@@ -757,4 +767,16 @@ export async function testWebhookAction(): Promise<Result> {
   const r = await sendNow({ kind: 'test', title: 'カープ勤怠からの試しの送信', body: 'AI工場長に届いていれば成功です', url: '/manage/notify', to: { staffIds: [u.id] } });
   if (r.webhook === null) return { ok: false, error: '送り先がまだ保存されていません' };
   return /^2\d\d$/.test(r.webhook) ? { ok: true, message: `AI工場長に送りました（返事 ${r.webhook}）` } : { ok: false, error: `AI工場長から正しい返事がありませんでした（${r.webhook}）。URLを確かめてください` };
+}
+
+/** 欠員が出たときにメール（Gmail）で知らせる宛先 */
+export async function saveMailToAction(addr: string): Promise<Result> {
+  const u = await requireAdmin();
+  const v = String(addr ?? '').trim();
+  if (v && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) || v.length > 200)) return { ok: false, error: 'メールアドレスを確かめてください' };
+  try { await sql`update notify_settings set mail_to = ${v || null}, updated_at = now() where id = 1`; }
+  catch { return { ok: false, error: 'データベースの準備がまだです。Supabase の SQL Editor で db/update-2026-12-09-vacancy.sql を実行してください' }; }
+  await audit(u.id, 'notify_mail_to', { set: !!v });
+  revalidatePath('/manage/notify');
+  return { ok: true, message: v ? 'メールの宛先を保存しました' : 'メールでのお知らせを止めました' };
 }
