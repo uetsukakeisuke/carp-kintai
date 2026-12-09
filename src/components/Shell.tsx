@@ -32,9 +32,10 @@ export const MANAGE_NAV: NavItem[] = [
   { href: '/manage/orders', label: '京都工房', bottom: false, admin: true, pages: [{ href: '/manage/orders', label: '受発注の報告' }] },
   { href: '/manage/settings', label: '設定', bottom: false, pages: [
     { href: '/manage/settings', label: '店舗・端末' },
+    { href: '/manage/notify', label: '通知（LINE・スマホ）', admin: true },
     { href: '/manage/api', label: '外部連携（APIキー）', admin: true },
   ] },
-  { href: '/manage/more', label: 'その他', icon: '⋯', tab: false, also: ['/manage/report', '/manage/expenses', '/manage/payslips', '/manage/orders', '/manage/settings', '/manage/api'] },
+  { href: '/manage/more', label: 'その他', icon: '⋯', tab: false, also: ['/manage/report', '/manage/expenses', '/manage/payslips', '/manage/orders', '/manage/settings', '/manage/notify', '/manage/api'] },
 ];
 
 export function Shell({ user, manager, area, badges, children }: {

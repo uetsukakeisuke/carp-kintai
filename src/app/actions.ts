@@ -10,7 +10,7 @@ import { recordPunch, resolveWorkDay, decideCorrections, requestCorrections, ups
 import { minWageAt, wageAt, canPunch, type PunchKind } from '@/lib/calc';
 import { cleanParts, type Part } from '@/lib/shift-parts';
 import { previewImport, applyImport, MAX_FILE as MAX_IMPORT_FILE, type ImportPreview } from '@/lib/shift-import-data';
-import { daysInMonth, ymd, jstParts } from '@/lib/time';
+import { daysInMonth, ymd, jstParts, dateLabel } from '@/lib/time';
 import { importPayslipFiles, assignPayslips, rotateImportSecret, setSlipPin, unlockSlips, lockSlips, resetSlipPin } from '@/lib/payslips';
 import { rotateLedgerSecret, setLedgerSheet, sheetIdOf } from '@/lib/ledger';
 import { newCalToken, dropCalToken } from '@/lib/calendar';
@@ -19,6 +19,7 @@ import { autoDraft, undoAutoDraft, saveForecastParams } from '@/lib/forecast-dat
 import { readParams, type Window as DraftWindow, type DraftDay } from '@/lib/forecast';
 import { addTask, cleanTask, deleteTask, isDate as isDay, moveTasks, setTaskDone, updateTask, type TaskInput } from '@/lib/tasks';
 import { hopeNoticeReady } from '@/lib/hope-notice';
+import { notifyLater, notifyKeys, notifyReady, saveSubscription, deleteSubscription, sendNow, newWebhookSecret, NEED_NOTIFY_SQL } from '@/lib/notify';
 import { createSlots, updateSlot, deleteSlots, moveMyShift, slotsReady, markNoticesSeen, NEED_SLOTS_SQL } from '@/lib/slots';
 import { cleanFooter, cleanItem, cleanTravel, isYm } from '@/lib/expenses';
 import { addItem, deleteItem, deleteTravel, rotateExpenseSecret, saveFooter, saveTravel, updateItem } from '@/lib/expenses-data';
@@ -115,6 +116,11 @@ export async function requestCorrectionAction(date: string, rawItems: { kind: Pu
   if (!String(reason).trim()) return { ok: false, error: '理由を入力してください' };
   if (date > jstParts().date) return { ok: false, error: '未来の日付は申請できません' };
   await requestCorrections(u.id, date, ord, String(reason).trim().slice(0, 200));
+  notifyLater({
+    kind: 'correction_request', title: '打刻の修正申請が届きました',
+    body: `${u.name}さん ${dateLabel(date)}（${ord.length}件）`, url: '/manage/attendance', to: { managers: true },
+    data: { staffId: u.id, date, count: ord.length },
+  });
   revalidatePath('/me');
   revalidatePath('/manage/attendance');
   return { ok: true, message: `${ord.map((x) => PUNCH_LABEL[x.kind]).join('・')}の修正を申請しました。店長の承認待ちです` };
@@ -174,8 +180,15 @@ export async function deleteShiftAction(storeId: number, staffId: number, date: 
 }
 export async function publishAction(storeId: number, year: number, month: number): Promise<Result> {
   const u = await requireManager();
+  const [was] = await sql<{ status: string }[]>`select status from shift_periods where store_id = ${storeId} and year = ${year} and month = ${month}`;
   await publishMonth(u.id, storeId, year, month);
   revalidatePath('/manage/shifts');
+  const again = !!was && was.status !== 'draft';
+  notifyLater({
+    kind: 'shift_published', title: again ? `${month}月のシフトが更新されました` : `${month}月のシフトが公開されました`,
+    body: again ? '店長がシフトを直しました。自分のシフトを確かめてください' : 'シフト表で自分のシフトを確かめてください',
+    url: `/me/shifts?ym=${year}-${String(month).padStart(2, '0')}`, to: { storeStaff: Number(storeId) }, data: { year, month, again },
+  });
   return { ok: true, message: `${month}月のシフトを公開しました。スタッフ全員が見られます` };
 }
 // ---------- シフトの枠（店長）と、スタッフによるシフトの自由変更 ----------
@@ -301,9 +314,18 @@ export async function decideCorrectionAction(ids: number | number[], approve: bo
   const u = await requireManager();
   const list = (Array.isArray(ids) ? ids : [ids]).map(Number).filter((x) => Number.isInteger(x) && x > 0).slice(0, 20);
   if (!list.length) return { ok: false, error: '申請が見つかりません' };
+  const reqs = await sql<{ staff_id: number; work_date: string }[]>`select staff_id, work_date from correction_requests where id = any(${list}::bigint[]) and status = 'pending'`;
   const n = await decideCorrections(u.id, list, Boolean(approve));
   revalidatePath('/manage/attendance');
   if (!n) return { ok: true, message: 'この申請は、ほかの人がすでに処理しています' };
+  for (const k of [...new Set(reqs.map((r) => `${r.staff_id}|${r.work_date}`))]) {
+    const [sid, date] = k.split('|');
+    notifyLater({
+      kind: 'correction_result', title: approve ? '打刻の修正が承認されました' : '打刻の修正申請が却下されました',
+      body: `${dateLabel(date)} の打刻${approve ? 'を直しました' : 'は直していません。店長に確認してください'}`,
+      url: `/me/calendar?ym=${date.slice(0, 7)}&d=${date}`, to: { staffIds: [Number(sid)] }, data: { date, approved: Boolean(approve) },
+    });
+  }
   return { ok: true, message: approve ? '承認して勤務記録を直しました' : '申請を却下しました' };
 }
 
@@ -678,4 +700,61 @@ export async function rotateExpenseSecretAction(): Promise<Result> {
   await audit(u.id, 'expense_secret_rotated', {});
   revalidatePath('/manage/expenses');
   return { ok: true, message: '合言葉を作り直しました。Apps Script のスクリプトを貼り替えてください' };
+}
+
+// ---------- 通知（スマホのポップアップ・AI工場長） ----------
+/** スマホの通知を受け取るための公開鍵（なければサーバーが作る） */
+export async function pushKeyAction(): Promise<Result & { key?: string }> {
+  await requireUser();
+  const k = await notifyKeys();
+  if (!k) return { ok: false, error: NEED_NOTIFY_SQL };
+  return { ok: true, key: k.vapid_public };
+}
+export async function subscribePushAction(sub: { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } }, ua: string): Promise<Result> {
+  const u = await requireUser();
+  if (!(await notifyReady())) return { ok: false, error: NEED_NOTIFY_SQL };
+  const endpoint = String(sub?.endpoint ?? ''), p256dh = String(sub?.keys?.p256dh ?? ''), auth = String(sub?.keys?.auth ?? '');
+  if (!/^https:\/\//.test(endpoint) || endpoint.length > 1000 || !p256dh || p256dh.length > 200 || !auth || auth.length > 100) return { ok: false, error: '通知の登録に失敗しました。もう一度お試しください' };
+  await saveSubscription(u.id, { endpoint, keys: { p256dh, auth } }, String(ua ?? '').slice(0, 200));
+  return { ok: true, message: 'このスマホで通知を受け取ります' };
+}
+export async function unsubscribePushAction(endpoint: string): Promise<Result> {
+  const u = await requireUser();
+  if (await notifyReady()) await deleteSubscription(u.id, String(endpoint ?? '').slice(0, 1000));
+  return { ok: true, message: 'このスマホの通知を止めました' };
+}
+/** 自分に試しの通知を送る */
+export async function testPushAction(): Promise<Result> {
+  const u = await requireUser();
+  if (!(await notifyReady())) return { ok: false, error: NEED_NOTIFY_SQL };
+  const r = await sendNow({ kind: 'test', title: 'カープ勤怠の通知', body: 'このように届きます（試しの通知です）', url: '/me/punch', to: { staffIds: [u.id] } });
+  return r.pushed ? { ok: true, message: `通知を送りました（${r.pushed}台）` } : { ok: false, error: 'このスマホが通知を受け取る設定になっていません。「通知を受け取る」を押してください' };
+}
+/** AI工場長（公式LINE）の送り先。合言葉はなければサーバーが作る */
+export async function saveWebhookAction(url: string): Promise<Result> {
+  const u = await requireAdmin();
+  if (!(await notifyReady())) return { ok: false, error: NEED_NOTIFY_SQL };
+  const v = String(url ?? '').trim();
+  if (v && (!/^https:\/\/[^\s]+$/.test(v) || v.length > 500)) return { ok: false, error: '送り先は https:// で始まるURLにしてください' };
+  await notifyKeys();
+  await sql`update notify_settings set webhook_url = ${v || null}, webhook_secret = coalesce(webhook_secret, ${newWebhookSecret()}), updated_at = now() where id = 1`;
+  await audit(u.id, 'notify_webhook', { url: v ? v.replace(/\?.*$/, '') : null });
+  revalidatePath('/manage/notify');
+  return { ok: true, message: v ? '送り先を保存しました' : 'AI工場長への送信を止めました' };
+}
+export async function renewWebhookSecretAction(): Promise<Result> {
+  const u = await requireAdmin();
+  if (!(await notifyReady())) return { ok: false, error: NEED_NOTIFY_SQL };
+  await notifyKeys();
+  await sql`update notify_settings set webhook_secret = ${newWebhookSecret()}, updated_at = now() where id = 1`;
+  await audit(u.id, 'notify_webhook_secret', {});
+  revalidatePath('/manage/notify');
+  return { ok: true, message: '合言葉を作り直しました。新しい合言葉を三浦さんに伝えてください' };
+}
+export async function testWebhookAction(): Promise<Result> {
+  const u = await requireAdmin();
+  if (!(await notifyReady())) return { ok: false, error: NEED_NOTIFY_SQL };
+  const r = await sendNow({ kind: 'test', title: 'カープ勤怠からの試しの送信', body: 'AI工場長に届いていれば成功です', url: '/manage/notify', to: { staffIds: [u.id] } });
+  if (r.webhook === null) return { ok: false, error: '送り先がまだ保存されていません' };
+  return /^2\d\d$/.test(r.webhook) ? { ok: true, message: `AI工場長に送りました（返事 ${r.webhook}）` } : { ok: false, error: `AI工場長から正しい返事がありませんでした（${r.webhook}）。URLを確かめてください` };
 }

@@ -1168,3 +1168,5 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
 .facecam-msg.warn { background: rgba(120, 60, 0, .72) }
 .fp-status { min-height: 76px; display: flex; flex-direction: column; justify-content: center }
 .fp-unknown { gap: 8px }
+.banner.push-prompt { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; margin-bottom: 12px }
+.flag.f-ok { background: var(--ok-soft); color: var(--ok) }

@@ -24,6 +24,7 @@ const GROUPS: { name: string; items: Item[] }[] = [
   ] },
   { name: '設定', items: [
     { href: '/manage/settings', icon: '⚙', title: '店舗・端末', desc: '人件費予算・店舗端末' },
+    { href: '/manage/notify', icon: '✉', title: '通知（LINE・スマホ）', desc: 'スマホのポップアップ・AI工場長への送信', admin: true },
     { href: '/manage/api', icon: '⇄', title: '外部連携（APIキー）', desc: '公式LINEなどとの連携', admin: true },
     { href: '/me/punch', icon: '◷', title: '自分の打刻', desc: '店長・管理者の出勤・退勤' },
     { href: '/pin', icon: '＊', title: 'パスワード（4桁）を変える', desc: 'ログイン用' },

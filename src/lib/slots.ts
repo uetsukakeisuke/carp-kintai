@@ -3,6 +3,7 @@ import { sql, audit } from './db';
 import { LOCK, monthKey, partsReady, readParts } from './data';
 import { checkMove, laterOnly, slotName, filled, canSelfEdit, deadlineText, SELF_EDIT_HOURS, type Slot, type SlotRange } from './slot-rules';
 import { jstParts, dateLabel, hm } from './time';
+import { notifyLater } from './notify';
 
 // 枠の表は db/update-2026-11-18-slots.sql で作る。作る前でも画面が壊れないよう、あるかどうかを確かめてから使う
 let ready: { ok: boolean; at: number } | null = null;
@@ -62,6 +63,8 @@ export async function moveMyShift(staffId: number, storeId: number, date: string
   const [y, m] = date.split('-').map(Number);
   const withP = await partsReady();
   let log: unknown = null;
+  let freedOut: { slot: Slot; open: number }[] = [];
+  let before: Cell | null = null, after: Cell | null = null;
   const res = await sql.begin(async (tx): Promise<MoveResult> => {
     await tx`select pg_advisory_xact_lock(${LOCK.month}, ${monthKey(storeId, y, m)})`; // 同じ月の変更・公開は順番に
     const [period] = await tx<{ status: string }[]>`select status from shift_periods where store_id = ${storeId} and year = ${y} and month = ${m}`;
@@ -101,11 +104,29 @@ export async function moveMyShift(staffId: number, storeId: number, date: string
     for (const f of c.freed) await tx`insert into shift_notices (store_id, work_date, slot_id, start_min, end_min, label, by_staff)
       values (${storeId}, ${date}, ${f.slot.id}, ${f.slot.start_min}, ${f.slot.end_min}, ${f.slot.label}, ${staffId})`;
     log = { storeId, date, before: old, after: nxt };
+    freedOut = c.freed; before = old; after = nxt;
     const d = dateLabel(date);
     const msg = mode === 'delete' ? `${d} のシフトをやめました` : mode === 'add' ? `${d} ${hm(nxt!.start)}〜${hm(nxt!.end)} に入りました` : `${d} を ${hm(nxt!.start)}〜${hm(nxt!.end)} に変えました`;
     return { ok: true, message: msg + (c.freed.length ? `。${c.freed.map((f) => slotName(f.slot)).join('、')} に空きが出たことを全員にお知らせしました` : '') };
   });
   if (log) await audit(staffId, 'shift_self_' + mode, log); // 記録は順番待ちが終わってから（接続を2本同時に使わないため）
+  if (res.ok) {
+    const d = dateLabel(date), ym = date.slice(0, 7);
+    const [me] = await sql<{ name: string }[]>`select name from staff where id = ${staffId}`;
+    if (freedOut.length) notifyLater({
+      kind: 'vacancy', title: '空きが出ました',
+      body: `${d} ${freedOut.map((f) => `${slotName(f.slot)}（あと${f.open}人）`).join('、')}。シフト表から入れます（早い者勝ち）`,
+      url: `/me/shifts?ym=${ym}&d=${date}`, to: { storeStaff: storeId, except: staffId },
+      data: { date, slots: freedOut.map((f) => ({ id: f.slot.id, label: f.slot.label, start: hm(f.slot.start_min), end: hm(f.slot.end_min), open: f.open })) },
+    });
+    const t = (x: Cell | null) => (x ? `${hm(x.start)}〜${hm(x.end)}` : '');
+    notifyLater({
+      kind: 'shift_change', title: 'スタッフがシフトを変えました',
+      body: `${me?.name ?? ''}さん ${d}：${mode === 'add' ? `${t(after)} に入りました` : mode === 'delete' ? `${t(before)} をやめました` : `${t(before)} → ${t(after)}`}`,
+      url: `/manage/slots?store=${storeId}&ym=${ym}`, to: { managers: true },
+      data: { staffId, date, action: mode, before: t(before) || null, after: t(after) || null },
+    });
+  }
   return res;
 }
 

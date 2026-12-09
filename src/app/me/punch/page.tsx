@@ -11,6 +11,7 @@ import { ledgerBrief } from '@/lib/brief-data';
 import { LedgerBrief } from '@/components/LedgerBrief';
 import { partsText, isSplit } from '@/lib/shift-parts';
 import { hopeRequestFor } from '@/lib/hope-notice';
+import { PushPrompt } from '@/components/PushToggle';
 import Link from '@/components/IntentLink';
 
 export default async function PunchPage() {
@@ -34,6 +35,7 @@ export default async function PunchPage() {
           <span className="btn primary">提出する</span>
         </Link>
       )}
+      <PushPrompt />
       <div className="punchcard">
         <PunchPanel allowed={NEXT[lk]} reClockIn={lk === 'out'} serverNow={Date.now()} staffId={u.id} />
         <div className="pstate">

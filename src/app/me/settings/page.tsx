@@ -4,6 +4,7 @@ import { logoutAction } from '@/app/actions';
 import { headers } from 'next/headers';
 import { FaceReset } from './FaceReset';
 import { CalLink } from './CalLink';
+import { PushToggle } from '@/components/PushToggle';
 import { calToken } from '@/lib/calendar';
 
 export default async function SettingsPage() {
@@ -13,6 +14,7 @@ export default async function SettingsPage() {
   return (
     <div className="narrow" style={{ display: 'grid', gap: 12 }}>
       <div className="card"><b>{u.name} さん</b></div>
+      <PushToggle />
 {isManager(u) && (
       <div className="card row" style={{ justifyContent: 'space-between', minHeight: 64 }}>
         <span>パスワード（4桁）を変える</span><Link className="btn" href="/pin">変更する</Link>

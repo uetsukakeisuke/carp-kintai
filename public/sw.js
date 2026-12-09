@@ -21,3 +21,24 @@ self.addEventListener('fetch', (e) => {
     }
   })());
 });
+
+// 通知（ポップアップ）：サーバーから届いた知らせを出し、押したらその画面を開く
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'カープ勤怠', body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'カープ勤怠', {
+    body: d.body || '', tag: d.tag || undefined, renotify: !!d.tag, data: { url: d.url || '/' },
+    icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', lang: 'ja',
+  }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || '/';
+  e.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of all) {
+      if ('focus' in c) { try { await c.navigate(url); } catch { /* 別のページは開き直す */ } return c.focus(); }
+    }
+    return self.clients.openWindow(url);
+  })());
+});
