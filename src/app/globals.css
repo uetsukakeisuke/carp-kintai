@@ -1172,3 +1172,33 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
 .flag.f-ok { background: var(--ok-soft); color: var(--ok) }
 .banner.work-alert { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; text-decoration: none; color: inherit; margin-bottom: 12px }
 .banner.work-alert .btn { flex: none }
+
+/* 経費：まとめて入れる */
+.ex-add { display: grid; gap: 10px }
+.ex-modes { justify-self: start; max-width: 100%; overflow-x: auto }
+.ex-modes button { min-height: 38px; padding: 0 14px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: 14px; font-weight: 700; color: var(--muted); white-space: nowrap; cursor: pointer }
+.ex-modes button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12) }
+.ex-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center }
+.ex-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface); font: inherit; font-size: 13.5px; color: var(--ink); cursor: pointer; max-width: 100% }
+.ex-chip:hover { border-color: var(--accent) }
+.ex-chip:active { background: var(--accent-soft) }
+.ex-chip small { font-size: 12px; color: var(--muted) }
+.ex-bulk, .ex-copy { display: grid; gap: 10px }
+.ex-paste textarea { resize: vertical; min-height: 56px; font-size: 14px }
+.ex-tbl { display: grid; gap: 6px }
+.ex-tr { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 40px; grid-template-areas: "day amt x" "payee payee payee" "cat doc doc"; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface) }
+.ex-tr.ng { border-color: var(--bad); box-shadow: inset 3px 0 0 var(--bad) }
+.ex-th { display: none }
+.ex-tr .c-day { grid-area: day } .ex-tr .c-cat { grid-area: cat; display: flex; gap: 6px } .ex-tr .c-cat > * { flex: 1; min-width: 0 }
+.ex-tr .c-payee { grid-area: payee } .ex-tr .c-amt { grid-area: amt; text-align: right } .ex-tr .c-doc { grid-area: doc } .ex-tr .tr-x { grid-area: x }
+@container (min-width: 440px) {
+  .ex-tr { grid-template-columns: 158px minmax(0, 1fr) 100px 36px; grid-template-areas: "day cat amt x" "payee payee doc doc"; padding: 6px }
+}
+@container (min-width: 780px) {
+  .ex-tr { grid-template-columns: 138px 130px minmax(0, 1fr) 96px 86px 36px; grid-template-areas: "day cat payee amt doc x"; padding: 0; border: 0; background: none; border-radius: 0 }
+  .ex-tr.ng { box-shadow: none } .ex-tr.ng .in { border-color: var(--bad) }
+  .ex-tr .c-cat { flex-direction: column; gap: 4px }
+  .ex-th { display: grid; font-size: 12px; color: var(--muted) }
+}
+.ex-pick .ex-row { grid-template-columns: 28px minmax(0, 1fr) auto; cursor: pointer }
+.ex-pick input[type=checkbox] { width: 20px; height: 20px }

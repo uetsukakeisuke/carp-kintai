@@ -86,13 +86,13 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
 
       <h2 className="sec">給与報告の中身<span className="sub">　{rows.length}行</span></h2>
       <div className="grid-wrap"><table className="tbl stack dense" style={{ minWidth: 820 }}>
-        <thead><tr><th>所属</th><th>氏名</th><th>出勤日数</th><th>勤務時間</th><th>残業時間</th><th>時給</th><th>深夜手当</th><th>通勤手当日額</th><th>総支給額（見込み）</th></tr></thead>
+        <thead><tr><th>所属</th><th>氏名</th><th>出勤日数</th><th>勤務時間</th><th>残業時間</th><th>時給</th><th>通勤手当日額</th><th>総支給額（見込み）</th></tr></thead>
         <tbody>
-          {rows.map((r, i) => <tr key={i}><td data-label="所属" className="pc-only">{r.store}</td><td className="head"><b>{r.name}</b>{r.firstDate && <span className="sub" style={{ marginLeft: 6 }}>{Number(r.firstDate.slice(5, 7))}/{Number(r.firstDate.slice(8))}〜{Number(r.lastDate!.slice(5, 7))}/{Number(r.lastDate!.slice(8))}の勤務</span>}</td><td data-label="出勤日数" className="num">{r.days}日</td><td data-label="勤務時間" className="num">{hm(r.regularMin)}</td><td data-label="残業時間" className={`num${r.overtimeMin ? '' : ' hide-sp'}`}>{r.overtimeMin ? hm(r.overtimeMin) : '—'}</td><td data-label="時給" className="num">{yen(r.hourly)}</td><td data-label="深夜手当" className={`num${r.nightPay ? '' : ' hide-sp'}`}>{r.nightPay ? yen(r.nightPay) : '—'}</td><td data-label="通勤手当日額" className={`num${r.transport ? '' : ' hide-sp'}`}>{r.transport ? yen(r.transport) : '—'}</td><td data-label="総支給額（見込み）" className="num amt"><b>{yen(reportGross(r))}</b></td></tr>)}
+          {rows.map((r, i) => <tr key={i}><td data-label="所属" className="pc-only">{r.store}</td><td className="head"><b>{r.name}</b>{r.firstDate && <span className="sub" style={{ marginLeft: 6 }}>{Number(r.firstDate.slice(5, 7))}/{Number(r.firstDate.slice(8))}〜{Number(r.lastDate!.slice(5, 7))}/{Number(r.lastDate!.slice(8))}の勤務</span>}</td><td data-label="出勤日数" className="num">{r.days}日</td><td data-label="勤務時間" className="num">{hm(r.regularMin)}</td><td data-label="残業時間" className={`num${r.overtimeMin ? '' : ' hide-sp'}`}>{r.overtimeMin ? hm(r.overtimeMin) : '—'}</td><td data-label="時給" className="num">{yen(r.hourly)}</td><td data-label="通勤手当日額" className={`num${r.transport ? '' : ' hide-sp'}`}>{r.transport ? yen(r.transport) : '—'}</td><td data-label="総支給額（見込み）" className="num amt"><b>{yen(reportGross(r))}</b></td></tr>)}
           {!rows.length && <tr><td colSpan={9} className="sub">この月の勤務実績はまだありません</td></tr>}
         </tbody>
       </table></div>
-      <p className="sub" style={{ marginTop: 8 }}>勤務時間は1日8時間までを「勤務時間」、超えた分を「残業時間」に入れます。深夜手当は22時以降の実働×時給×25%です。月の途中で時給が変わった人は時給ごとに行を分けます。基本給・時間外手当・総支給額はフォームの計算式で計算されます。社員欄（上塚社長：社会保険「無」）はひな形のままです。</p>
+      <p className="sub" style={{ marginTop: 8 }}>勤務時間は1日8時間までを「勤務時間」、超えた分を「残業時間」に入れます。深夜手当はフォームに入れていません。月の途中で時給が変わった人は時給ごとに行を分けます。基本給・時間外手当・総支給額はフォームの計算式で計算されます。社員欄（上塚社長：社会保険「無」）はひな形のままです。</p>
 
       <div className="rp-bottom">
         {hist.length > 0 && (

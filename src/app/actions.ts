@@ -22,7 +22,7 @@ import { hopeNoticeReady } from '@/lib/hope-notice';
 import { queueTestMail, notifyLater, notifyKeys, notifyReady, saveSubscription, deleteSubscription, sendNow, newWebhookSecret, NEED_NOTIFY_SQL } from '@/lib/notify';
 import { createSlots, updateSlot, deleteSlots, moveMyShift, slotsReady, markNoticesSeen, NEED_SLOTS_SQL } from '@/lib/slots';
 import { cleanFooter, cleanItem, cleanTravel, isYm } from '@/lib/expenses';
-import { addItem, deleteItem, deleteTravel, rotateExpenseSecret, saveFooter, saveTravel, updateItem } from '@/lib/expenses-data';
+import { addItem, addItems, deleteItem, deleteTravel, rotateExpenseSecret, saveFooter, saveTravel, updateItem } from '@/lib/expenses-data';
 
 type Result = { ok: true; message?: string } | { ok: false; error: string };
 const KINDS: PunchKind[] = ['in', 'break_start', 'break_end', 'out'];
@@ -665,6 +665,22 @@ export async function addExpenseAction(input: unknown): Promise<Result> {
   if (err) return { ok: false, error: err };
   revalidatePath('/manage/expenses');
   return { ok: true, message: '追加しました' };
+}
+export async function addExpensesAction(ym: string, inputs: unknown): Promise<Result> {
+  const u = await requireAdmin();
+  if (!isYm(ym)) return { ok: false, error: '何月分かが正しくありません' };
+  const list = Array.isArray(inputs) ? inputs.slice(0, 100) : [];
+  if (!list.length) return { ok: false, error: '入れる行がありません' };
+  const vals = [];
+  for (let i = 0; i < list.length; i++) {
+    const c = cleanItem({ ...obj(list[i]), ym });
+    if (!c.ok) return { ok: false, error: `${i + 1}行目：${c.error}` };
+    vals.push(c.value);
+  }
+  const err = await addItems(u.id, ym, vals);
+  if (err) return { ok: false, error: err };
+  revalidatePath('/manage/expenses');
+  return { ok: true, message: `${vals.length}件まとめて追加しました` };
 }
 export async function updateExpenseAction(id: number, input: unknown): Promise<Result> {
   const u = await requireAdmin();

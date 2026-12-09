@@ -59,7 +59,6 @@ export async function buildReportXlsx(rows: ReportRow[], header: { m: number; la
     s('G', Math.floor(d.regularMin / 60)); s('H', d.regularMin % 60);
     if (d.overtimeMin) { s('I', Math.floor(d.overtimeMin / 60)); s('J', d.overtimeMin % 60); }
     s('K', d.hourly);
-    if (d.nightPay) s('P', d.nightPay);
     if (d.transport) { s('R', d.commuteMeans ?? '電車'); s('S', d.transport); }
     s('M', { f: `ROUND(((G${r}+H${r}/60)*K${r}),0)+(F${r}*L${r})` });
     s('N', { f: `ROUND((ROUND(K${r}*1.25,3)*(I${r}+J${r}/60)+ROUND(L${r}/8*1.25,3)*(I${r}+J${r}/60)),0)` });

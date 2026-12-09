@@ -239,3 +239,105 @@ export function formNames(ym: string, payDay: number) {
   const yymm = `${String(py).slice(2)}${String(pm).padStart(2, '0')}`;
   return { yymm, file: `${yymm}給与報告フォーム.xlsx`, folder: `${yymm}${String(payDay).padStart(2, '0')}支給分`, payYm: `${py}-${String(pm).padStart(2, '0')}` };
 }
+
+// ---------- まとめて入れる（よく使う・前の月から写す・表に貼り付け） ----------
+export type ItemDraftRow = { day: string; category: Category; payee: string; amount: string; doc: string; subject: string };
+export type Usual = { payee: string; category: Category; subject: string | null; doc: string | null; amount: number; n: number };
+export type UsualLine = { kind: string; memo: string; amount: number; n: number };
+const DOCS = ['領収書', 'レシート', '請求書', '納付依頼書', '振込明細', '利用明細'];
+
+const lastDay = (ym: string) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate(); };
+const pad = (n: number) => String(n).padStart(2, '0');
+/** 日付の「日」はそのままで、別の月に移す（31日→30日のように月末に合わせる） */
+export function moveDay(day: string | null, ym: string): string {
+  if (!day) return '';
+  const d = Math.min(Number(day.slice(8, 10)), lastDay(ym));
+  return `${ym}-${pad(d)}`;
+}
+
+const z2h = (s: string) => s.replace(/[０-９／－．，]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/　/g, ' ').trim();
+/** 貼り付けた日付をその月の日付に（2026/12/3・12/3・12月3日・3日・3・2026-12-03） */
+export function parseDay(raw: string, ym: string): string | null {
+  const s = z2h(raw);
+  if (!s) return null;
+  const [y0, m0] = ym.split('-').map(Number);
+  let y = y0, m = m0, d: number;
+  let r: RegExpMatchArray | null;
+  if ((r = s.match(/^(\d{4})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})日?$/))) { y = +r[1]; m = +r[2]; d = +r[3]; }
+  else if ((r = s.match(/^(\d{1,2})[\/\-.月](\d{1,2})日?$/))) { m = +r[1]; d = +r[2]; }
+  else if ((r = s.match(/^(\d{1,2})日?$/))) d = +r[1];
+  else return null;
+  if (m < 1 || m > 12 || d < 1 || d > lastDay(`${y}-${pad(m)}`)) return null;
+  return `${y}-${pad(m)}-${pad(d)}`;
+}
+const looksDay = (s: string) => /^(\d{4}[\/\-.年])?\d{1,2}[\/\-.月]\d{1,2}日?$/.test(z2h(s)) || /^\d{1,2}日$/.test(z2h(s));
+const looksAmount = (s: string) => /^[-−]?[¥￥]?\s*[\d,，]+\s*円?$/.test(z2h(s)) && /\d/.test(s);
+const toAmount = (s: string) => z2h(s).replace(/[¥￥,，円\s]/g, '').replace('−', '-');
+/** 科目名の言い方の揺れ（交通費→旅費交通費 など） */
+export function guessCategory(s: string): Category | null {
+  const t = s.replace(/\s/g, '');
+  if (!t) return null;
+  const exact = CATEGORIES.find((c) => c === t);
+  if (exact) return exact;
+  const alias: [RegExp, Category][] = [
+    [/交通|電車|鉄道|タクシー|バス|駐車|高速|ガソリン/, '旅費交通費'], [/通信|電話|切手|郵便|送料/, '通信費'], [/接待|交際/, '接待交際費'],
+    [/会議/, '会議費'], [/福利|厚生/, '福利厚生費'], [/水道|光熱|電気|ガス代/, '水道光熱費'], [/事務/, '事務消耗品'],
+    [/消耗/, '消耗品費'], [/図書|新聞|書籍|本/, '新聞図書費'],
+  ];
+  return alias.find(([re]) => re.test(t))?.[1] ?? null;
+}
+
+/**
+ * スプレッドシートからコピーした行（タブ区切り、Excel・Googleスプレッドシート）を経費の行に。
+ * 列の順番は決めず、中身で見分ける：日付っぽい→日付、数字→金額、科目名→科目、領収書など→資料、残り→支払内容。
+ * 金額がない行（見出しや空行）は飛ばす。
+ */
+export function parsePastedItems(text: string, ym: string, fallback: Category = '消耗品費'): { rows: ItemDraftRow[]; skipped: number } {
+  const rows: ItemDraftRow[] = [];
+  let skipped = 0;
+  for (const line of text.replace(/\r/g, '').split('\n')) {
+    if (!line.trim()) continue;
+    const cells = (line.includes('\t') ? line.split('\t') : line.split(/\s{2,}|,(?=\S)/)).map((c) => c.trim()).filter(Boolean);
+    let day = '', amount = '', doc = '', category: Category | null = null, subject = '';
+    const rest: string[] = [];
+    for (const c of cells) {
+      if (!day && looksDay(c) && parseDay(c, ym)) day = parseDay(c, ym)!;
+      else if (!amount && looksAmount(c)) amount = toAmount(c);
+      else if (!doc && DOCS.includes(c)) doc = c;
+      else if (!category && CATEGORIES.includes(c.replace(/\s/g, '') as Category)) category = c.replace(/\s/g, '') as Category;
+      else rest.push(c);
+    }
+    // 1〜31だけの数字が日付と金額のどちらか迷うとき：金額が別にあれば日付
+    if (!amount || Number(amount) === 0) { skipped++; continue; }
+    if (!category) {
+      // 「交通費」のように科目らしい書き方（〜費）を先に。なければ短い語
+      let i = rest.findIndex((c) => /費$/.test(c) && guessCategory(c));
+      if (i < 0) i = rest.findIndex((c) => guessCategory(c) && c.length <= 8);
+      if (i >= 0 && rest.length > 1) { category = guessCategory(rest[i]); rest.splice(i, 1); }
+    }
+    const payee = rest.join('　').slice(0, 100);
+    if (!payee) { skipped++; continue; }
+    rows.push({ day, category: category ?? guessCategory(payee) ?? fallback, payee, amount, doc, subject });
+  }
+  return { rows, skipped };
+}
+
+/** 旅費の「交通費その他」の行を貼り付けから（日付・区分・摘要・金額） */
+export function parsePastedLines(text: string, ym: string): { date: string; kind: string; memo: string; amount: string }[] {
+  const out: { date: string; kind: string; memo: string; amount: string }[] = [];
+  for (const line of text.replace(/\r/g, '').split('\n')) {
+    if (!line.trim()) continue;
+    const cells = (line.includes('\t') ? line.split('\t') : line.split(/\s{2,}|,(?=\S)/)).map((c) => c.trim()).filter(Boolean);
+    let date = '', amount = '', kind = '';
+    const rest: string[] = [];
+    for (const c of cells) {
+      if (!date && looksDay(c) && parseDay(c, ym)) date = parseDay(c, ym)!;
+      else if (!amount && looksAmount(c)) amount = toAmount(c);
+      else if (!kind && TRAVEL_KINDS.includes(c)) kind = c;
+      else rest.push(c);
+    }
+    if (!amount || Number(amount) === 0 || (!rest.length && !kind)) continue;
+    out.push({ date, kind, memo: rest.join('　').slice(0, 100), amount });
+  }
+  return out;
+}

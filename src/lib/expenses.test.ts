@@ -120,3 +120,37 @@ describe('用紙のセル（実際の書式：261110給与報告フォーム）'
     expect(formNames('2026-12', 5).folder).toBe('270105支給分');
   });
 });
+
+import { guessCategory, moveDay, parseDay, parsePastedItems, parsePastedLines } from './expenses';
+describe('まとめて入れる', () => {
+  it('日付を別の月へ（月末に合わせる）', () => {
+    expect(moveDay('2026-10-31', '2026-11')).toBe('2026-11-30');
+    expect(moveDay('2026-10-05', '2026-12')).toBe('2026-12-05');
+    expect(moveDay(null, '2026-12')).toBe('');
+  });
+  it('いろいろな日付の書き方', () => {
+    expect(parseDay('2026/12/3', '2026-12')).toBe('2026-12-03');
+    expect(parseDay('12/3', '2026-12')).toBe('2026-12-03');
+    expect(parseDay('１２月３日', '2026-12')).toBe('2026-12-03');
+    expect(parseDay('3', '2026-12')).toBe('2026-12-03');
+    expect(parseDay('2/30', '2026-12')).toBeNull();
+  });
+  it('科目の言い方の揺れ', () => {
+    expect(guessCategory('交通費')).toBe('旅費交通費');
+    expect(guessCategory('通信費')).toBe('通信費');
+    expect(guessCategory('ほげ')).toBeNull();
+  });
+  it('スプレッドシートの貼り付け（列の順番はばらばらでよい）', () => {
+    const t = '日付\t科目\t内容\t金額\n12/3\t消耗品費\tコピー用紙　アスクル\t3,300\t領収書\n2026/12/05\t切手代\t¥840\n\n12/8\tタクシー\t1,200円\t交通費\n';
+    const { rows, skipped } = parsePastedItems(t, '2026-12');
+    expect(skipped).toBe(1);
+    expect(rows).toEqual([
+      { day: '2026-12-03', category: '消耗品費', payee: 'コピー用紙　アスクル', amount: '3300', doc: '領収書', subject: '' },
+      { day: '2026-12-05', category: '通信費', payee: '切手代', amount: '840', doc: '', subject: '' },
+      { day: '2026-12-08', category: '旅費交通費', payee: 'タクシー', amount: '1200', doc: '', subject: '' },
+    ]);
+  });
+  it('旅費の交通費行の貼り付け', () => {
+    expect(parsePastedLines('12/4\t鉄道\t出町柳 → 京橋\t580\n見出し\n', '2026-12')).toEqual([{ date: '2026-12-04', kind: '鉄道', memo: '出町柳 → 京橋', amount: '580' }]);
+  });
+});

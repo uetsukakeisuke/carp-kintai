@@ -2,13 +2,14 @@
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  addExpenseAction, updateExpenseAction, deleteExpenseAction, saveExpenseFooterAction, saveTravelAction, deleteTravelAction, rotateExpenseSecretAction,
+  addExpenseAction, addExpensesAction, updateExpenseAction, deleteExpenseAction, saveExpenseFooterAction, saveTravelAction, deleteTravelAction, rotateExpenseSecretAction,
 } from '@/app/actions';
 import { ActionButton } from '@/components/ActionButton';
 import { useToast } from '@/components/Toast';
 import { call, timedOut } from '@/lib/call';
 import {
   CATEGORIES, DIEM_PRESETS, LODGE_PRESETS, MAX_DIEM, MAX_ITEMS, MAX_LINES, MAX_SCHEDULE, TRAVEL_KINDS, expenseTotals, travelTotals,
+  moveDay, parsePastedItems, parsePastedLines, type Usual, type UsualLine,
   type Category, type DiemLine, type ExpenseItem, type ExpenseMonth, type Travel, type TripLine, type TripStop,
 } from '@/lib/expenses';
 
@@ -36,23 +37,66 @@ function useRun() {
 type ItemDraft = { day: string; category: Category; payee: string; amount: string; doc: string; subject: string };
 const toDraft = (it: ExpenseItem): ItemDraft => ({ day: it.day ?? '', category: it.category, payee: it.payee, amount: String(it.amount), doc: it.doc ?? '', subject: it.subject ?? '' });
 
-export function ExpenseBoard({ ym, today, items: initial, month, defaultPerson }: {
-  ym: string; today: string; items: ExpenseItem[]; month: ExpenseMonth | null; defaultPerson: string;
+export function ExpenseBoard({ ym, today, items: initial, month, defaultPerson, usual, prev }: {
+  ym: string; today: string; items: ExpenseItem[]; month: ExpenseMonth | null; defaultPerson: string; usual: Usual[]; prev: ExpenseItem[];
 }) {
-  const { run, pending, node } = useRun();
+  const { run, pending, node, toast } = useRun();
   const [items, setItems] = useState(initial);
   useEffect(() => setItems(initial), [initial]);
   const [editing, setEditing] = useState<number | null>(null);
+  const [mode, setMode] = useState<'one' | 'table' | 'copy'>('one');
+  const [fill, setFill] = useState<{ n: number; v: Partial<ItemDraft> } | null>(null);
+  const day0 = dayIn(ym, today);
+  const blankRow = (): ItemDraft => ({ day: day0, category: '消耗品費', payee: '', amount: '', doc: '', subject: '' });
+  const [rows, setRows] = useState<ItemDraft[]>(() => [blankRow(), blankRow(), blankRow()]);
   const t = expenseTotals(items);
-  const full = items.length >= MAX_ITEMS;
+  const room = MAX_ITEMS - items.length;
+  const full = room <= 0;
+  const fromUsual = (u: Usual): Partial<ItemDraft> => ({ category: u.category, payee: u.payee, amount: String(u.amount), doc: u.doc ?? '', subject: u.subject ?? '' });
+  const pick = (u: Usual) => {
+    if (mode === 'table') {
+      setRows((r) => { const i = r.findIndex((x) => !x.payee.trim() && !x.amount.trim()); const row = { ...blankRow(), ...fromUsual(u) }; return i >= 0 ? r.map((x, j) => (j === i ? { ...row, day: x.day } : x)) : [...r, row]; });
+    } else setFill({ n: Date.now(), v: fromUsual(u) });
+  };
+  const loadPrev = (sel: ExpenseItem[]) => {
+    setRows(sel.map((it) => ({ ...toDraft(it), day: moveDay(it.day, ym) })));
+    setMode('table');
+    toast(`${sel.length}件を表に入れました。金額と日付を確かめて「まとめて追加」を押してください`);
+  };
 
   return (
     <>
       {full
         ? <p className="banner warn" style={{ margin: '0 0 10px' }}>用紙の行数（{MAX_ITEMS}行）に達しました。まとめられる行をまとめてください。</p>
-        : <ItemForm key={`add-${ym}`} ym={ym} busy={pending} submitLabel="追加" keepAfter
-          initial={{ day: dayIn(ym, today), category: '消耗品費', payee: '', amount: '', doc: '', subject: '' }}
-          onSubmit={(v, done) => run(() => addExpenseAction({ ...v, ym }), done)} />}
+        : (
+          <div className="ex-add">
+            <div className="seg ex-modes" role="tablist" aria-label="入れ方">
+              {([['one', '1件ずつ'], ['table', '表でまとめて'], ['copy', '前の月から写す']] as const).map(([k, l]) => (
+                <button key={k} type="button" role="tab" aria-selected={mode === k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>
+              ))}
+            </div>
+            {mode !== 'copy' && usual.length > 0 && (
+              <div className="ex-chips" aria-label="よく使う経費">
+                <span className="sub">よく使う：</span>
+                {usual.map((u) => (
+                  <button key={u.payee + u.category} type="button" className="ex-chip" onClick={() => pick(u)} title={`${u.category}・この1年で${u.n}回`}>
+                    {u.payee}<small className="num">{yen(u.amount)}</small>
+                  </button>
+                ))}
+              </div>
+            )}
+            {mode === 'one' && (
+              <ItemForm key={`add-${ym}`} ym={ym} busy={pending} submitLabel="追加" keepAfter fill={fill}
+                initial={blankRow()}
+                onSubmit={(v, done) => run(() => addExpenseAction({ ...v, ym }), done)} />
+            )}
+            {mode === 'table' && (
+              <BulkTable ym={ym} rows={rows} setRows={setRows} room={room} busy={pending} blankRow={blankRow} toast={toast}
+                onSave={(list) => run(() => addExpensesAction(ym, list), () => setRows([blankRow(), blankRow(), blankRow()]))} />
+            )}
+            {mode === 'copy' && <CopyPrev key={ym} ym={ym} prev={prev} room={room} onLoad={loadPrev} />}
+          </div>
+        )}
 
       {items.length > 0 ? (
         <>
@@ -96,11 +140,13 @@ export function ExpenseBoard({ ym, today, items: initial, month, defaultPerson }
   );
 }
 
-function ItemForm({ ym, initial, busy, submitLabel, onSubmit, onDelete, keepAfter }: {
-  ym: string; initial: ItemDraft; busy: boolean; submitLabel: string; keepAfter?: boolean;
+function ItemForm({ ym, initial, busy, submitLabel, onSubmit, onDelete, keepAfter, fill }: {
+  ym: string; initial: ItemDraft; busy: boolean; submitLabel: string; keepAfter?: boolean; fill?: { n: number; v: Partial<ItemDraft> } | null;
   onSubmit: (v: ItemDraft, done: () => void) => void; onDelete?: () => void;
 }) {
   const [v, setV] = useState(initial);
+  // 「よく使う」を押したら、日付はそのままで中身を入れる
+  useEffect(() => { if (fill) setV((o) => ({ ...o, ...fill.v })); }, [fill]);
   const set = <K extends keyof ItemDraft>(k: K, x: ItemDraft[K]) => setV((o) => ({ ...o, [k]: x }));
   const ok = v.payee.trim() && num(v.amount) !== 0;
   const outside = v.day && !v.day.startsWith(ym);
@@ -110,8 +156,7 @@ function ItemForm({ ym, initial, busy, submitLabel, onSubmit, onDelete, keepAfte
     onSubmit(v, () => { if (keepAfter) setV((o) => ({ ...o, payee: '', amount: '', doc: '', subject: '' })); });
   };
   return (
-    <form className={`ex-form${keepAfter ? ' ex-add' : ''}`} onSubmit={(e) => { e.preventDefault(); submit(); }}>
-      {keepAfter && <b className="ex-add-h">経費を1件追加</b>}
+    <form className="ex-form" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       <div className="ex-item-grid">
         <label className="field f-day"><span>日付</span><input className="in" type="date" value={v.day} onChange={(e) => set('day', e.target.value)} /></label>
         <label className="field f-cat"><span>科目</span>
@@ -132,6 +177,112 @@ function ItemForm({ ym, initial, busy, submitLabel, onSubmit, onDelete, keepAfte
         <button type="submit" className="btn primary" disabled={busy || !ok}>{submitLabel}</button>
       </div>
     </form>
+  );
+}
+
+/** C：表でまとめて入れる。スプレッドシートからの貼り付けもここ */
+function BulkTable({ ym, rows, setRows, room, busy, blankRow, toast, onSave }: {
+  ym: string; rows: ItemDraft[]; setRows: (f: (r: ItemDraft[]) => ItemDraft[]) => void; room: number; busy: boolean;
+  blankRow: () => ItemDraft; toast: (m: string) => void; onSave: (list: ItemDraft[]) => void;
+}) {
+  const used = rows.filter((r) => r.payee.trim() || r.amount.trim());
+  const bad = used.filter((r) => !r.payee.trim() || num(r.amount) === 0);
+  const sum = used.reduce((a, r) => a + num(r.amount), 0);
+  const set = (i: number, k: keyof ItemDraft, x: string) => setRows((r) => r.map((row, j) => (j === i ? { ...row, [k]: x } : row)));
+  const paste = (text: string, at?: number) => {
+    const { rows: got, skipped } = parsePastedItems(text, ym);
+    if (!got.length) { toast('貼り付けた中に、金額と内容のある行が見つかりませんでした'); return; }
+    setRows((r) => {
+      const keep = r.filter((x, j) => (at !== undefined && j < at) || x.payee.trim() || x.amount.trim());
+      return [...keep, ...got.map((g) => ({ ...g, day: g.day || blankRow().day }))];
+    });
+    toast(`${got.length}行を入れました${skipped ? `（見出しなど${skipped}行は飛ばしました）` : ''}`);
+  };
+  // 表のマスに複数行・タブ入りの文字を貼ったら、行に分けて入れる
+  const onPaste = (e: React.ClipboardEvent, i: number) => {
+    const text = e.clipboardData.getData('text');
+    if (!/[\t\n]/.test(text.trim())) return;
+    e.preventDefault();
+    paste(text, i);
+  };
+  return (
+    <div className="ex-bulk">
+      <label className="field ex-paste">
+        <span>スプレッドシートやメモからまとめて貼り付け <small className="sub">（日付・科目・内容・金額・資料。列の順番はばらばらで大丈夫）</small></span>
+        <textarea className="in" rows={2} placeholder={'例）12/3　コピー用紙 アスクル　3,300　領収書\n（Excel・Googleスプレッドシートの行をコピーしてここに貼る）'}
+          onPaste={(e) => { e.preventDefault(); paste(e.clipboardData.getData('text')); }}
+          onChange={(e) => { if (/\n.*\S/.test(e.target.value)) { paste(e.target.value); e.target.value = ''; } }} />
+      </label>
+      <div className="ex-tbl" role="table" aria-label="まとめて入れる経費">
+        <div className="ex-tr ex-th" role="row">
+          <span role="columnheader">日付</span><span role="columnheader">科目</span><span role="columnheader">支払内容／支払先</span>
+          <span role="columnheader">金額</span><span role="columnheader">資料</span><span />
+        </div>
+        {rows.map((r, i) => {
+          const empty = !r.payee.trim() && !r.amount.trim();
+          const ng = !empty && (!r.payee.trim() || num(r.amount) === 0);
+          return (
+            <div key={i} className={`ex-tr${ng ? ' ng' : ''}`} role="row">
+              <input className="in c-day" type="date" aria-label={`${i + 1}行目の日付`} value={r.day} onChange={(e) => set(i, 'day', e.target.value)} />
+              <span className="c-cat">
+                <select className="sel" aria-label={`${i + 1}行目の科目`} value={r.category} onChange={(e) => set(i, 'category', e.target.value)}>
+                  {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+                {r.category === 'その他' && <input className="in" aria-label={`${i + 1}行目のその他の科目名`} value={r.subject} onChange={(e) => set(i, 'subject', e.target.value)} maxLength={30} placeholder="科目名" />}
+              </span>
+              <input className="in c-payee" aria-label={`${i + 1}行目の支払内容`} value={r.payee} onChange={(e) => set(i, 'payee', e.target.value)} onPaste={(e) => onPaste(e, i)} maxLength={100} placeholder="例：コピー用紙　アスクル" />
+              <input className="in num c-amt" inputMode="numeric" aria-label={`${i + 1}行目の金額`} value={r.amount} onChange={(e) => set(i, 'amount', e.target.value)} onPaste={(e) => onPaste(e, i)} placeholder="円" />
+              <input className="in c-doc" aria-label={`${i + 1}行目の資料`} value={r.doc} onChange={(e) => set(i, 'doc', e.target.value)} maxLength={30} placeholder="領収書" list="ex-docs" />
+              <button type="button" className="btn ghost tr-x" aria-label={`${i + 1}行目を消す`} onClick={() => setRows((x) => x.filter((_, j) => j !== i))}>×</button>
+            </div>
+          );
+        })}
+      </div>
+      <datalist id="ex-docs"><option value="領収書" /><option value="レシート" /><option value="納付依頼書" /><option value="請求書" /></datalist>
+      <div className="row ex-form-a">
+        <button type="button" className="btn ghost" onClick={() => setRows((r) => [...r, blankRow(), blankRow(), blankRow()])}>＋ 3行足す</button>
+        <span className="grow sub">
+          {used.length}件・<b className="num">{yen(sum)}</b>
+          {bad.length > 0 && <span className="bad-t">　赤い行は内容か金額が空です</span>}
+          {used.length > room && <span className="bad-t">　あと{room}行までです（用紙の行数）</span>}
+        </span>
+        <button type="button" className="btn primary" disabled={busy || !used.length || bad.length > 0 || used.length > room} onClick={() => onSave(used)}>
+          まとめて追加{used.length ? `（${used.length}件）` : ''}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** B：前の月の経費を選んで、日付をこの月に直して表に入れる */
+function CopyPrev({ ym, prev, room, onLoad }: { ym: string; prev: ExpenseItem[]; room: number; onLoad: (sel: ExpenseItem[]) => void }) {
+  const [on, setOn] = useState<Set<number>>(() => new Set(prev.map((p) => p.id)));
+  const pm = Number(prev[0]?.ym.slice(5) ?? 0);
+  if (!prev.length) return <p className="ex-empty" style={{ marginTop: 0 }}>前の月の経費はありません。</p>;
+  const sel = prev.filter((p) => on.has(p.id));
+  const toggle = (id: number) => setOn((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  return (
+    <div className="ex-copy">
+      <div className="row"><span className="sub grow">{pm}月の経費 {prev.length}件。写すものを選んでください（日付は{Number(ym.slice(5))}月の同じ日に直ります）</span>
+        <button type="button" className="btn ghost sm" onClick={() => setOn(sel.length === prev.length ? new Set() : new Set(prev.map((p) => p.id)))}>{sel.length === prev.length ? 'すべて外す' : 'すべて選ぶ'}</button>
+      </div>
+      <ul className="ex-list ex-pick">
+        {prev.map((it) => (
+          <li key={it.id}>
+            <label className="ex-row">
+              <input type="checkbox" checked={on.has(it.id)} onChange={() => toggle(it.id)} />
+              <span className="ex-t"><b>{it.payee}</b><small><span className="ex-cat">{it.category}</span>{md(it.day) ? `${md(it.day)} → ${md(moveDay(it.day, ym))}` : ''}</small></span>
+              <span className="ex-amt num">{yen(it.amount)}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <div className="row ex-form-a">
+        {sel.length > room && <span className="bad-t sub">あと{room}行までです</span>}
+        <span className="grow" />
+        <button type="button" className="btn primary" disabled={!sel.length || sel.length > room} onClick={() => onLoad(sel)}>選んだ{sel.length}件を表に入れる</button>
+      </div>
+    </div>
   );
 }
 
@@ -184,8 +335,8 @@ const period = (t: Travel) => {
   return ds.length ? (ds[0] === ds[ds.length - 1] ? md(ds[0]) : `${md(ds[0])}〜${md(ds[ds.length - 1])}`) : '';
 };
 
-export function TravelBoard({ ym, today, travel, defaults }: {
-  ym: string; today: string; travel: Travel | null; defaults: { dept: string; person: string; diem: DiemLine[]; lodge: DiemLine[] };
+export function TravelBoard({ ym, today, travel, defaults, usualLines }: {
+  ym: string; today: string; travel: Travel | null; defaults: { dept: string; person: string; diem: DiemLine[]; lodge: DiemLine[] }; usualLines: UsualLine[];
 }) {
   const { run, pending, node } = useRun();
   const [open, setOpen] = useState(false);
@@ -214,7 +365,7 @@ export function TravelBoard({ ym, today, travel, defaults }: {
       )}
       {open && (
         <div className="tk-form">
-          <TravelForm key={ym} initial={t} busy={pending}
+          <TravelForm key={ym} initial={t} busy={pending} usual={usualLines}
             onSave={(v) => run(() => saveTravelAction({ ...v, ym, diem: toDiem(v.diem), lodge: toDiem(v.lodge) }), () => setOpen(false))}
             onCancel={() => setOpen(false)}
             onDelete={travel ? () => { if (window.confirm(`${Number(ym.slice(5))}月の旅費精算書を消しますか？`)) run(() => deleteTravelAction(ym), () => setOpen(false)); } : undefined} />
@@ -252,7 +403,7 @@ function DiemRows({ title, rows, presets, onChange, listId }: {
   );
 }
 
-function TravelForm({ initial, busy, onSave, onCancel, onDelete }: { initial: Travel; busy: boolean; onSave: (v: TravelDraft) => void; onCancel: () => void; onDelete?: () => void }) {
+function TravelForm({ initial, busy, usual, onSave, onCancel, onDelete }: { initial: Travel; busy: boolean; usual: UsualLine[]; onSave: (v: TravelDraft) => void; onCancel: () => void; onDelete?: () => void }) {
   const [v, setV] = useState(() => travelDraft(initial));
   const set = <K extends keyof TravelDraft>(k: K, x: TravelDraft[K]) => setV((o) => ({ ...o, [k]: x }));
   const setStop = (i: number, k: keyof TripStop, x: string) => set('schedule', v.schedule.map((s, j) => (j === i ? { ...s, [k]: x } : s)));
@@ -290,6 +441,25 @@ function TravelForm({ initial, busy, onSave, onCancel, onDelete }: { initial: Tr
 
       <h4 className="tr-h">交通費その他出張中の支出 <small className="sub">{MAX_LINES}行まで</small></h4>
       <datalist id={`kinds-${initial.ym}`}>{TRAVEL_KINDS.map((k) => <option key={k} value={k} />)}</datalist>
+      {usual.length > 0 && v.lines.length < MAX_LINES && (
+        <div className="ex-chips" aria-label="よく使う交通費">
+          <span className="sub">よく使う：</span>
+          {usual.map((u) => (
+            <button key={u.kind + u.memo} type="button" className="ex-chip" onClick={() => set('lines', [...v.lines.filter((l) => l.memo || l.amount), { date: '', kind: u.kind, memo: u.memo, amount: String(u.amount) }])}>
+              {u.memo}<small className="num">{yen(u.amount)}</small>
+            </button>
+          ))}
+        </div>
+      )}
+      <label className="field ex-paste">
+        <span>まとめて貼り付け <small className="sub">（日付・区分・摘要・金額。交通系ICの利用履歴やスプレッドシートの行をコピーして）</small></span>
+        <textarea className="in" rows={2} placeholder={'例）12/4　鉄道　出町柳 → 京橋　580'}
+          onPaste={(e) => {
+            e.preventDefault();
+            const got = parsePastedLines(e.clipboardData.getData('text'), initial.ym);
+            if (got.length) set('lines', [...v.lines.filter((l) => l.memo || l.amount), ...got].slice(0, MAX_LINES));
+          }} />
+      </label>
       <div className="tr-rows">
         {v.lines.map((l, i) => (
           <div key={i} className="tr-row tr-line">

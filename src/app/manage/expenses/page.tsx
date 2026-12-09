@@ -2,7 +2,7 @@ import Link from '@/components/IntentLink';
 import { requireAdmin } from '@/lib/auth';
 import { jstParts } from '@/lib/time';
 import { sql } from '@/lib/db';
-import { lastTravelDefaults, monthData, monthList } from '@/lib/expenses-data';
+import { itemsOf, lastTravelDefaults, monthData, monthList, usualItems, usualLines } from '@/lib/expenses-data';
 import { MAX_ITEMS, expenseTotals, formNames, isYm, travelHasContent, travelTotals, ymLabel } from '@/lib/expenses';
 import { ExpenseBoard, TravelBoard } from './ExpenseAdmin';
 
@@ -17,8 +17,9 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
   const today = jstParts().date;
   const cur = today.slice(0, 7);
   const ym = isYm(sp.ym) ? sp.ym : cur;
-  const [d, list, last, [{ pay_day }]] = await Promise.all([
+  const [d, list, last, [{ pay_day }], usual, usualL, prev] = await Promise.all([
     monthData(ym), monthList(), lastTravelDefaults(), sql<{ pay_day: number }[]>`select pay_day from settings where id = 1`,
+    usualItems(), usualLines(), itemsOf(shift(ym, -1)),
   ]);
   const names = formNames(ym, pay_day);
   const cash = expenseTotals(d.items).total;
@@ -48,12 +49,12 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
       <div className="ex-cols">
         <section className="card ex-sec" aria-labelledby="exH">
           <div className="item-h"><b id="exH">現金経費精算</b><span className="sub">{m}月度経費精算書</span></div>
-          <ExpenseBoard ym={ym} today={today} items={d.items} month={d.month} defaultPerson={u.name} />
+          <ExpenseBoard ym={ym} today={today} items={d.items} month={d.month} defaultPerson={u.name} usual={usual} prev={prev} />
         </section>
 
         <section className="card ex-sec" aria-labelledby="trH">
           <div className="item-h"><b id="trH">旅費精算</b><span className="sub">1か月に1枚（その月の出張をまとめて）</span></div>
-          <TravelBoard ym={ym} today={today} travel={d.travel} defaults={{ dept: last.dept, person: last.person || u.name, diem: last.diem, lodge: last.lodge }} />
+          <TravelBoard ym={ym} today={today} travel={d.travel} defaults={{ dept: last.dept, person: last.person || u.name, diem: last.diem, lodge: last.lodge }} usualLines={usualL} />
         </section>
       </div>
 

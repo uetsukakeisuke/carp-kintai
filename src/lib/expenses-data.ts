@@ -1,7 +1,7 @@
 import 'server-only';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { sql, audit } from './db';
-import { MAX_ITEMS, type Category, type DiemLine, type ExpenseItem, type ExpenseMonth, type Travel, type TripLine, type TripStop } from './expenses';
+import { MAX_ITEMS, type Usual, type UsualLine, type Category, type DiemLine, type ExpenseItem, type ExpenseMonth, type Travel, type TripLine, type TripStop } from './expenses';
 
 // 経費精算・旅費精算のデータ。
 
@@ -54,6 +54,48 @@ export async function addItem(actorId: number, v: Omit<ExpenseItem, 'id'>): Prom
   await audit(actorId, 'expense_add', { ym: v.ym, category: v.category, amount: v.amount });
   return null;
 }
+/** まとめて追加（全部入るか、何も入らないか） */
+export async function addItems(actorId: number, ym: string, vs: Omit<ExpenseItem, 'id'>[]): Promise<string | null> {
+  return sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(hashtext(${'expense:' + ym}))`;
+    const [{ n }] = await tx<{ n: number }[]>`select count(*)::int as n from expense_items where ym = ${ym}`;
+    if (n + vs.length > MAX_ITEMS) return `用紙は${MAX_ITEMS}行までです。いま${n}行あるので、あと${Math.max(0, MAX_ITEMS - n)}行まで入れられます（${vs.length}行入れようとしました）`;
+    for (const v of vs) {
+      await tx`insert into expense_items (ym, day, doc, payee, category, subject, amount, created_by)
+        values (${ym}, ${v.day}, ${v.doc}, ${v.payee}, ${v.category}, ${v.subject}, ${v.amount}, ${actorId})`;
+    }
+    await tx`insert into expense_months (ym) values (${ym}) on conflict (ym) do update set updated_at = now()`;
+    await tx`insert into audit_log (actor_id, action, detail) values (${actorId}, 'expense_add_many', ${tx.json({ ym, n: vs.length, total: vs.reduce((a, v) => a + v.amount, 0) })})`;
+    return null;
+  }) as Promise<string | null>;
+}
+
+/** よく使う経費（この1年で2回以上。支払先と科目が同じものをまとめ、金額は最後に使った額） */
+export async function usualItems(): Promise<Usual[]> {
+  const rows = await sql<{ payee: string; category: string; subject: string | null; doc: string | null; amount: number; n: number }[]>`
+    select payee, category, max(subject) as subject,
+      (array_agg(doc order by ym desc, id desc))[1] as doc,
+      (array_agg(amount order by ym desc, id desc))[1] as amount, count(*)::int as n
+    from expense_items where ym >= to_char(now() - interval '12 months', 'YYYY-MM')
+    group by payee, category having count(*) >= 2
+    order by count(*) desc, max(ym) desc limit 12`;
+  return rows.map((r) => ({ ...r, category: r.category as Category }));
+}
+/** 旅費の交通費でよく使う行（区分と摘要が同じもの） */
+export async function usualLines(): Promise<UsualLine[]> {
+  return sql<UsualLine[]>`
+    select kind, memo, (array_agg(amount order by ym desc))[1] as amount, count(*)::int as n from (
+      select t.ym, coalesce(l->>'kind', '') as kind, coalesce(l->>'memo', '') as memo, (l->>'amount')::int as amount
+      from travel_reports t, jsonb_array_elements(t.lines) l
+      where t.ym >= to_char(now() - interval '12 months', 'YYYY-MM') and coalesce(l->>'memo', '') <> ''
+    ) x group by kind, memo order by count(*) desc, max(ym) desc limit 10`;
+}
+/** 前の月の経費（写す用） */
+export async function itemsOf(ym: string) {
+  const rows = await sql<ItemRow[]>`select id, ym, day, doc, payee, category, subject, amount from expense_items where ym = ${ym} order by day nulls last, id`;
+  return rows.map(toItem);
+}
+
 export async function updateItem(actorId: number, id: number, v: Omit<ExpenseItem, 'id'>): Promise<string | null> {
   const [old] = await sql<{ ym: string }[]>`select ym from expense_items where id = ${id}`;
   if (!old) return 'その行は見つかりませんでした（消された可能性があります）';
