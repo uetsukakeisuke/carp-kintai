@@ -12,7 +12,7 @@ import { ledgerBrief } from '@/lib/brief-data';
 import { LedgerBrief } from '@/components/LedgerBrief';
 import { partsText, isSplit } from '@/lib/shift-parts';
 import { listSlots } from '@/lib/slots';
-import { filled, canSelfEdit } from '@/lib/slot-rules';
+import { fillCount, byStaff, canSelfEdit } from '@/lib/slot-rules';
 
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ ym?: string; d?: string }> }) {
   const u = await requireUser();
@@ -34,9 +34,11 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     storeId ? publishedShifts(from, to, { storeId }) : Promise.resolve([]),
   ]);
   // 勤務枠：その日の枠と、公開されたシフトで数えた人数
-  const slotsOn = (k: string) => slots.filter((x) => x.work_date === k).map((x) => ({
-    x, n: filled(x, storeShifts.filter((r) => r.work_date === k).map((r) => ({ start: r.start_min, end: r.end_min, parts: r.parts }))),
-  }));
+  const slotsOn = (k: string) => {
+    const ds = slots.filter((x) => x.work_date === k);
+    const c = fillCount(ds, byStaff(storeShifts.filter((r) => r.work_date === k)).map((r) => ({ start: r.start_min, end: r.end_min, parts: r.parts })));
+    return ds.map((x) => ({ x, n: c[x.id] ?? 0 }));
+  };
   const openOn = (k: string) => (k < now.date ? 0 : slotsOn(k).filter((o) => canSelfEdit(k, o.x.start_min)).reduce((a, o) => a + Math.max(0, o.x.capacity - o.n), 0));
   // 予定表は「全体 → 自分 → ほかの人」の順に並べる（カレンダーのマスには先頭の1件を出す）
   const rank = (t: { staff_id: number | null }) => (t.staff_id === null ? 0 : t.staff_id === u.id ? 1 : 2);

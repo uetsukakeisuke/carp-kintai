@@ -6,6 +6,7 @@ import { useToast } from '@/components/Toast';
 import { call } from '@/lib/call';
 import { PERIODS, periodParts, periodsOf } from '@/lib/periods';
 import type { Part } from '@/lib/shift-parts';
+import { assignSlots, type Slot, type SlotRange } from '@/lib/slot-rules';
 
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
 const TIMES: number[] = []; for (let x = 360; x <= 1740; x += 30) TIMES.push(x);
@@ -14,14 +15,7 @@ const KEY = 'kintai-hope-last';
 
 /** 1日の希望。periods があれば「授業のコマ」で選んだ日（間の時間は入らない）、なければ開始〜終了 */
 type Hope = { start: number; end: number; periods: number[] | null };
-export type HopeSlot = { id: number; date: string; start: number; end: number; label: string; capacity: number; others: number };
-/** 希望がその枠に入っているか（枠と1時間以上重なる。短い枠は枠の長さ） */
-const inS = (v: Hope | undefined, s: HopeSlot) => {
-  if (!v) return false;
-  const segs = v.periods ? periodParts(v.periods) : [[v.start, v.end] as [number, number]];
-  const ov = segs.reduce((a, [x, y]) => a + Math.max(0, Math.min(y, s.end) - Math.max(x, s.start)), 0);
-  return ov >= Math.min(60, s.end - s.start);
-};
+const rangeOf = (v: Hope): SlotRange => ({ start: v.start, end: v.end, parts: v.periods ? periodParts(v.periods) : null });
 const fromPeriods = (ns: number[]): Hope => {
   const ps = periodParts(ns);
   return ps.length ? { start: ps[0][0], end: ps[ps.length - 1][1], periods: [...ns].sort((a, b) => a - b) } : { start: PERIODS[0].s, end: PERIODS[0].e, periods: [] };
@@ -29,12 +23,13 @@ const fromPeriods = (ns: number[]): Hope => {
 const minutes = (v: Hope) => (v.periods ? periodParts(v.periods).reduce((a, [s, e]) => a + e - s, 0) : v.end - v.start);
 const isBad = (v: Hope) => (v.periods ? v.periods.length === 0 : v.end <= v.start);
 
-export function HopeForm({ year, month, initial, submitted, slots = [] }: { year: number; month: number; initial: { date: string; start: number; end: number; parts: Part[] | null }[]; submitted: boolean; slots?: HopeSlot[] }) {
+export function HopeForm({ year, month, initial, submitted, slots = [], otherRanges = {} }: { year: number; month: number; initial: { date: string; start: number; end: number; parts: Part[] | null }[]; submitted: boolean; slots?: Slot[]; otherRanges?: Record<string, SlotRange[]> }) {
   const nd = new Date(year, month, 0).getDate();
   const [hopes, setHopes] = useState<Record<string, Hope>>(() => Object.fromEntries(initial.map((h) => [h.date, { start: h.start, end: h.end, periods: periodsOf(h.parts) }])));
   const [last, setLast] = useState<Hope>({ start: 600, end: 1020, periods: null }); // 最後に入れた時間
   const [lastP, setLastP] = useState<number[]>([1, 2]); // 最後に選んだコマ
   const [dirty, setDirty] = useState(false);
+  const [pick, setPick] = useState<Record<string, number>>({}); // 日ごとに押した枠（同じ時間の枠が複数あるとき、どれに入るか）
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
@@ -113,18 +108,25 @@ export function HopeForm({ year, month, initial, submitted, slots = [] }: { year
       <div className="hope-list">
         {Array.from({ length: nd }, (_, i) => i + 1).map((d) => {
           const k = key(d), v = hopes[k], w = new Date(year, month - 1, d).getDay();
-          const ds = slots.filter((s) => s.date === k);
+          const ds = slots.filter((s) => s.work_date === k);
+          // ほかの人の希望を先に枠へ割り当て、最後に自分（押した枠を優先）
+          const asg = ds.length ? assignSlots(ds, [...(otherRanges[k] ?? []), v ? { ...rangeOf(v), prefer: pick[k] ?? null } : null]) : null;
+          const mineIds = asg?.of.at(-1) ?? [];
           return (
             <div key={k} id={`hr-${k}`} className={`hrow${w === 0 ? ' sun' : w === 6 ? ' sat' : ''}${v ? ' on' : ''}`}>
               <div className="dt"><b>{month}/{d}</b><small>{WD[w]}曜日</small></div>
               {ds.length > 0 && (
                 <div className="hslots" role="group" aria-label={`${d}日の勤務枠`}>
                   {ds.map((s) => {
-                    const me = inS(v, s), n = s.others + (me ? 1 : 0), full = !me && s.others >= s.capacity;
+                    const me = mineIds.includes(s.id), n = asg!.count[s.id] ?? 0, full = !me && n >= s.capacity;
                     return (
                       <button key={s.id} type="button" className={`hslot${me ? ' on' : ''}${full ? ' full' : ''}`} aria-pressed={me}
-                        onClick={() => set(k, me ? null : { start: s.start, end: s.end, periods: null })}>
-                        <span>{s.label && <b>{s.label}</b>} <span className="num">{hm(s.start)}〜{hm(s.end)}</span></span>
+                        onClick={() => {
+                          if (me) { set(k, null); setPick((p) => { const q = { ...p }; delete q[k]; return q; }); return; }
+                          setPick((p) => ({ ...p, [k]: s.id }));
+                          set(k, { start: s.start_min, end: s.end_min, periods: null });
+                        }}>
+                        <span>{s.label && <b>{s.label}</b>} <span className="num">{hm(s.start_min)}〜{hm(s.end_min)}</span></span>
                         <small className="num">{me ? '✓ 希望中' : full ? '満員' : `空き${s.capacity - n}`}（{n}/{s.capacity}人）</small>
                       </button>
                     );

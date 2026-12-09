@@ -1,7 +1,7 @@
 import 'server-only';
 import { sql, audit } from './db';
 import { LOCK, monthKey, partsReady, readParts, colsReady } from './data';
-import { checkMove, laterOnly, slotName, filled, canSelfEdit, deadlineText, SELF_EDIT_HOURS, segmentsOf, subtract, type Slot, type SlotRange } from './slot-rules';
+import { checkMove, laterOnly, slotName, fillCount, byStaff, canSelfEdit, deadlineText, SELF_EDIT_HOURS, segmentsOf, subtract, type Slot, type SlotRange } from './slot-rules';
 import type { Part } from './shift-parts';
 import { jstParts, dateLabel, hm } from './time';
 import { notifyLater } from './notify';
@@ -77,7 +77,7 @@ export async function moveMyShift(staffId: number, storeId: number, date: string
       select staff_id, start_min, end_min, to_jsonb(p)->'parts' as parts from published_shifts p where store_id = ${storeId} and work_date = ${date}`;
     const mine = day.find((r) => r.staff_id === staffId);
     const old = mine ? cellOf(mine) : null;
-    const others = day.filter((r) => r.staff_id !== staffId).map(cellOf);
+    const others = byStaff(day.filter((r) => r.staff_id !== staffId)).map(cellOf);
     const slots = await tx<Slot[]>`select id, work_date, start_min, end_min, capacity, label from shift_slots where store_id = ${storeId} and work_date = ${date} order by start_min, id`;
 
     if (mode === 'add' && old) return { ok: false, error: 'この日はもう出勤予定があります。時間を変えるときは「変更」から' };
@@ -166,13 +166,13 @@ export async function listNotices(storeId: number, meId: number): Promise<Notice
   if (!ns.length) return [];
   const dates = [...new Set(ns.map((n) => n.work_date))];
   const [slots, shifts] = await Promise.all([
-    sql<Slot[]>`select id, work_date, start_min, end_min, capacity, label from shift_slots where id = any(${ns.map((n) => n.slot_id ?? 0)}::int[])`,
-    sql<{ work_date: string; start_min: number; end_min: number; parts: unknown }[]>`select work_date, start_min, end_min, to_jsonb(p)->'parts' as parts from published_shifts p where store_id = ${storeId} and work_date = any(${dates}::date[])`,
+    sql<Slot[]>`select id, work_date, start_min, end_min, capacity, label from shift_slots where store_id = ${storeId} and work_date = any(${dates}::date[])`,
+    sql<{ staff_id: number; work_date: string; start_min: number; end_min: number; parts: unknown }[]>`select staff_id, work_date, start_min, end_min, to_jsonb(p)->'parts' as parts from published_shifts p where store_id = ${storeId} and work_date = any(${dates}::date[]) order by staff_id`,
   ]);
   return ns.map((n) => {
     const s = slots.find((x) => x.id === n.slot_id);
     // 枠のある空き＝いまの空き人数。枠のない日の欠員＝まだ誰も入っていなければ1人
-    const open = n.slot_id === null ? (n.taken ? 0 : 1) : s ? s.capacity - filled(s, shifts.filter((r) => r.work_date === n.work_date).map(cellOf)) : null;
+    const open = n.slot_id === null ? (n.taken ? 0 : 1) : s ? s.capacity - (fillCount(slots.filter((x) => x.work_date === n.work_date), shifts.filter((r) => r.work_date === n.work_date).map(cellOf))[s.id] ?? 0) : null;
     return { id: Number(n.id), slot_id: s ? s.id : null, work_date: n.work_date, start_min: n.start_min, end_min: n.end_min, label: n.label, created_at: n.created_at, open, mine: n.by_staff === meId };
   });
 }

@@ -23,8 +23,38 @@ export function inSlot(r: SlotRange | null | undefined, slot: Pick<Slot, 'start_
   const need = Math.min(60, slot.end_min - slot.start_min);
   return overlapMin(segmentsOf(r), slot.start_min, slot.end_min) >= need;
 }
-export function filled(slot: Slot, shifts: SlotRange[]): number {
-  return shifts.filter((s) => inSlot(s, slot)).length;
+const clash = (a: Pick<Slot, 'start_min' | 'end_min'>, b: Pick<Slot, 'start_min' | 'end_min'>) => a.start_min < b.end_min && b.start_min < a.end_min;
+export type Ranged = (SlotRange & { prefer?: number | null }) | null | undefined;
+/**
+ * その日のシフト（希望）を枠に割り当てる。1人は、時間の重なる枠のうち1つにしか数えない
+ * （13:00〜18:00 の枠が2つあっても、1人で2枠を埋めたことにはしない）。
+ * 時間の重ならない枠（入荷 9〜12 と 出荷 13〜18）なら、通しの人は両方に数える。
+ * 選び方：空きのある枠 → その中で prefer（本人が押した枠）→ 重なりの長い枠 → 早い枠。並び順に早い者から割り当てる。
+ * of[i]：i番目の人が入った枠の id
+ */
+/** 割り当ての順番をどの画面でも同じにする（スタッフの番号順） */
+export const byStaff = <T extends { staff_id: number }>(rs: T[]) => [...rs].sort((a, b) => a.staff_id - b.staff_id);
+export function assignSlots(slots: Slot[], ranges: Ranged[]): { count: Record<number, number>; of: number[][] } {
+  const count: Record<number, number> = Object.fromEntries(slots.map((x) => [x.id, 0]));
+  const of = ranges.map((r) => {
+    if (!r) return [];
+    const segs = segmentsOf(r);
+    const cand = slots.filter((x) => inSlot(r, x)).map((x) => ({ x, ov: overlapMin(segs, x.start_min, x.end_min) }))
+      .sort((a, b) => Number(count[b.x.id] < b.x.capacity) - Number(count[a.x.id] < a.x.capacity)
+        || Number(b.x.id === r.prefer) - Number(a.x.id === r.prefer)
+        || b.ov - a.ov || a.x.start_min - b.x.start_min || a.x.id - b.x.id);
+    const got: Slot[] = [];
+    for (const { x } of cand) if (!got.some((g) => clash(g, x))) got.push(x);
+    for (const g of got) count[g.id]++;
+    return got.map((g) => g.id);
+  });
+  return { count, of };
+}
+/** その日の枠ごとの人数 */
+export const fillCount = (slots: Slot[], ranges: Ranged[]) => assignSlots(slots, ranges).count;
+/** 1つの枠の人数（同じ日のほかの枠も渡す） */
+export function filled(slot: Slot, shifts: SlotRange[], daySlots: Slot[] = [slot]): number {
+  return fillCount(daySlots.some((x) => x.id === slot.id) ? daySlots : [...daySlots, slot], shifts)[slot.id] ?? 0;
 }
 /** a から b を引いた時間帯 */
 export function subtract(a: Part[], b: Part[]): Part[] {
@@ -67,14 +97,18 @@ export function checkMove(old: SlotRange | null, next: SlotRange | null, slots: 
       }
       if (subtract(added, cover).length) return { ok: false, error: `枠の外の時間は入れられません（この日の枠：${slots.map(slotName).join('、')}）` };
     }
-    for (const s of slots) {
-      if (!inSlot(next, s) || inSlot(old, s)) continue;
-      if (filled(s, others) >= s.capacity) return { ok: false, error: `${slotName(s)} は空きがありません` };
-    }
+  }
+  const base = fillCount(slots, others);
+  const before = new Set(assignSlots(slots, [...others, old]).of.at(-1));
+  const withNext = assignSlots(slots, [...others, next]);
+  const mine = new Set(withNext.of.at(-1));
+  for (const s of slots) {
+    if (!mine.has(s.id) || before.has(s.id)) continue;
+    if (withNext.count[s.id] > s.capacity) return { ok: false, error: `${slotName(s)} は空きがありません` };
   }
   const freed = slots
-    .filter((s) => inSlot(old, s) && !inSlot(next, s))
-    .map((s) => ({ slot: s, open: s.capacity - filled(s, others) }))
+    .filter((s) => before.has(s.id) && !mine.has(s.id))
+    .map((s) => ({ slot: s, open: s.capacity - base[s.id] }))
     .filter((x) => x.open > 0);
   return { ok: true, freed };
 }

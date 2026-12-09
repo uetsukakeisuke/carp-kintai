@@ -87,3 +87,31 @@ describe('自分で変えられるのは開始の12時間前まで', () => {
     expect(deadlineText('2026-12-10', 1500)).toBe('12/10 13:00');
   });
 });
+
+import { assignSlots } from './slot-rules';
+describe('同じ時間の枠が2つ', () => {
+  const A: Slot = { id: 11, work_date: '2027-01-05', start_min: 780, end_min: 1080, capacity: 1, label: '出荷' };
+  const B: Slot = { id: 12, work_date: '2027-01-05', start_min: 780, end_min: 1080, capacity: 1, label: '出荷' };
+  const AM: Slot = { id: 13, work_date: '2027-01-05', start_min: 540, end_min: 720, capacity: 1, label: '入荷' };
+  const rr = (s: number, e: number) => ({ start: s, end: e });
+  it('1人は片方の枠にだけ数える', () => {
+    const a = assignSlots([A, B], [rr(780, 1080)]);
+    expect(a.count).toEqual({ 11: 1, 12: 0 });
+    expect(a.of[0]).toEqual([11]);
+  });
+  it('2人目はもう片方へ', () => {
+    expect(assignSlots([A, B], [rr(780, 1080), rr(780, 1080)]).count).toEqual({ 11: 1, 12: 1 });
+  });
+  it('押した枠を優先', () => {
+    expect(assignSlots([A, B], [{ ...rr(780, 1080), prefer: 12 }]).of[0]).toEqual([12]);
+  });
+  it('時間の重ならない枠なら、通しの人は両方に数える', () => {
+    expect(assignSlots([AM, A, B], [rr(540, 1080)]).of[0].sort()).toEqual([11, 13]);
+  });
+  it('2枠とも埋まっていたら3人目は入れない／1人目がやめると空きが出る', () => {
+    expect(checkMove(null, rr(780, 1080), [A, B], [rr(780, 1080)]).ok).toBe(true);
+    expect(checkMove(null, rr(780, 1080), [A, B], [rr(780, 1080), rr(780, 1080)]).ok).toBe(false);
+    const m = checkMove(rr(780, 1080), null, [A, B], [rr(780, 1080)]);
+    expect(m.ok && m.freed.length).toBe(1);
+  });
+});

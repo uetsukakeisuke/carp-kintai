@@ -2,7 +2,7 @@ import Link from '@/components/IntentLink';
 import { requireManager } from '@/lib/auth';
 import { listStores, listStaff, publishedShifts } from '@/lib/data';
 import { listSlots, recentChanges, slotsReady } from '@/lib/slots';
-import { filled, inSlot } from '@/lib/slot-rules';
+import { assignSlots, byStaff } from '@/lib/slot-rules';
 import { jstParts, daysInMonth, ymd, dateLabel, hm } from '@/lib/time';
 import { sql } from '@/lib/db';
 import { SlotBoard, type DayInfo } from './SlotBoard';
@@ -33,11 +33,16 @@ export default async function SlotsPage({ searchParams }: { searchParams: Promis
     if ((b && (b.ins.length || b.outs.length)) || ts.length) info[k] = { brief: b && (b.ins.length || b.outs.length) ? b : null, tasks: ts };
   }
   const name = (id: number) => staff.find((s) => s.id === id)?.name ?? '（他店舗）';
+  // 日ごとに、シフトを枠へ割り当てる（同じ時間の枠が2つあっても、1人は1枠にだけ数える）
+  const asg = new Map<string, { day: typeof shifts; of: number[][] }>();
+  for (const d of new Set(slots.map((s) => s.work_date))) {
+    const day = byStaff(shifts.filter((r) => r.work_date === d));
+    asg.set(d, { day, of: assignSlots(slots.filter((s) => s.work_date === d), day.map((r) => ({ start: r.start_min, end: r.end_min, parts: r.parts }))).of });
+  }
   const view = slots.map((s) => {
-    const day = shifts.filter((r) => r.work_date === s.work_date);
-    const inn = day.filter((r) => inSlot({ start: r.start_min, end: r.end_min, parts: r.parts }, s));
-    return { id: s.id, date: s.work_date, start: s.start_min, end: s.end_min, capacity: s.capacity, label: s.label,
-      filled: filled(s, day.map((r) => ({ start: r.start_min, end: r.end_min, parts: r.parts }))), names: inn.map((r) => name(r.staff_id)) };
+    const a = asg.get(s.work_date)!;
+    const inn = a.day.filter((_, i) => a.of[i].includes(s.id));
+    return { id: s.id, date: s.work_date, start: s.start_min, end: s.end_min, capacity: s.capacity, label: s.label, filled: inn.length, names: inn.map((r) => name(r.staff_id)) };
   });
   const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
   const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;

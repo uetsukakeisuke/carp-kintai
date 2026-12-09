@@ -10,7 +10,7 @@ import { ShiftImport } from './ShiftImport';
 import { partsOf, partsText, gapsOf, isSplit, type Part } from '@/lib/shift-parts';
 import { periodsOf, periodsLabel } from '@/lib/periods';
 import type { Window } from '@/lib/forecast';
-import { filled as slotFilled, type Slot } from '@/lib/slot-rules';
+import { assignSlots, type Slot } from '@/lib/slot-rules';
 
 type Cell = { staff_id: number; work_date: string; start_min: number; end_min: number; parts?: Part[] | null };
 type Sh = { s: number; e: number; parts?: Part[] | null };
@@ -106,10 +106,12 @@ export function ShiftBoard(p: {
   // 勤務枠ごとの埋まり具合（いま画面にあるシフトで数える）
   const slotState = useMemo(() => {
     const by: Record<number, { slot: Slot; n: number }[]> = {};
-    for (const sl of p.slots ?? []) {
-      const d = Number(sl.work_date.slice(8, 10));
-      const ranges = p.staff.map((st) => get(st.id, d)).filter((x): x is Sh => !!x).map((x) => ({ start: x.s, end: x.e, parts: x.parts ?? null }));
-      (by[d] ??= []).push({ slot: sl, n: slotFilled(sl, ranges) });
+    const ids = [...p.staff].sort((a, b) => a.id - b.id); // 割り当ての順番はスタッフの番号順（スタッフ画面と同じ）
+    for (const d of new Set((p.slots ?? []).map((x) => Number(x.work_date.slice(8, 10))))) {
+      const ds = (p.slots ?? []).filter((x) => Number(x.work_date.slice(8, 10)) === d);
+      const ranges = ids.map((st) => get(st.id, d)).filter((x): x is Sh => !!x).map((x) => ({ start: x.s, end: x.e, parts: x.parts ?? null }));
+      const c = assignSlots(ds, ranges).count;
+      by[d] = ds.map((slot) => ({ slot, n: c[slot.id] ?? 0 }));
     }
     return by;
   }, [shifts, p.slots, p.staff]); // eslint-disable-line

@@ -5,7 +5,7 @@ import { jstParts, daysInMonth, ymd } from '@/lib/time';
 import { HopeForm } from './HopeForm';
 import { readParts } from '@/lib/data';
 import { listSlots } from '@/lib/slots';
-import { filled } from '@/lib/slot-rules';
+import type { SlotRange } from '@/lib/slot-rules';
 
 export default async function HopesPage({ searchParams }: { searchParams: Promise<{ ym?: string }> }) {
   const u = await requireUser();
@@ -22,13 +22,13 @@ export default async function HopesPage({ searchParams }: { searchParams: Promis
     sql<{ hope_open: string | null; hope_deadline: string | null; status: string }[]>`select hope_open, hope_deadline, status from shift_periods where store_id = ${u.store_id ?? 0} and year = ${y} and month = ${m}`,
     u.store_id ? listSlots(u.store_id, from, to) : Promise.resolve([]),
     // ほかの人の希望（枠の埋まり具合を数えるだけ。名前は出さない）
-    sql<{ work_date: string; start_min: number; end_min: number; parts: unknown }[]>`select h.work_date, h.start_min, h.end_min, to_jsonb(h)->'parts' as parts
-      from shift_hopes h join staff s on s.id = h.staff_id where s.store_id = ${u.store_id ?? 0} and h.staff_id <> ${u.id} and h.work_date between ${from} and ${to}`,
+    sql<{ staff_id: number; work_date: string; start_min: number; end_min: number; parts: unknown }[]>`select h.staff_id, h.work_date, h.start_min, h.end_min, to_jsonb(h)->'parts' as parts
+      from shift_hopes h join staff s on s.id = h.staff_id where s.store_id = ${u.store_id ?? 0} and h.staff_id <> ${u.id} and h.work_date between ${from} and ${to} order by h.staff_id`,
   ]);
-  const slotView = slots.map((x) => ({
-    id: x.id, date: x.work_date, start: x.start_min, end: x.end_min, label: x.label, capacity: x.capacity,
-    others: filled(x, others.filter((o) => o.work_date === x.work_date).map((o) => ({ start: o.start_min, end: o.end_min, parts: readParts(o.parts) }))),
-  }));
+  const slotView = slots;
+  // ほかの人の希望の時間だけ（枠の人数を数える用。誰かは渡さない）
+  const otherRanges: Record<string, SlotRange[]> = {};
+  for (const o of others) if (slots.some((x) => x.work_date === o.work_date)) (otherRanges[o.work_date] ??= []).push({ start: o.start_min, end: o.end_min, parts: readParts(o.parts) });
   const locked = !!period?.hope_deadline && now > period.hope_deadline;
   const notOpen = !!period?.hope_open && now < period.hope_open;
   const months = [0, 1, 2].map((i) => { const mm = ((cm - 1 + i) % 12) + 1, yy = cy + Math.floor((cm - 1 + i) / 12); return `${yy}-${String(mm).padStart(2, '0')}`; });
@@ -52,7 +52,7 @@ export default async function HopesPage({ searchParams }: { searchParams: Promis
             {period?.status === 'published' || period?.status === 'changed'
               ? <>{m}月のシフトは<Link href={`/me/shifts?ym=${ym}`}>シフト表</Link>で見られます。変更したいときは店長に相談してください。</>
               : '変更したいときは店長に相談してください。'}</div>
-        : <HopeForm year={y} month={m} initial={hopes.map((h) => ({ date: h.work_date, start: h.start_min, end: h.end_min, parts: readParts(h.parts) }))} submitted={!!sub} slots={slotView} />}
+        : <HopeForm year={y} month={m} initial={hopes.map((h) => ({ date: h.work_date, start: h.start_min, end: h.end_min, parts: readParts(h.parts) }))} submitted={!!sub} slots={slotView} otherRanges={otherRanges} />}
     </div>
   );
 }

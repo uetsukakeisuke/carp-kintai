@@ -6,7 +6,7 @@ import { jstParts, daysInMonth, ymd, weekday, WD, hshort, dateLabel, hm } from '
 import { Timeline } from '@/components/Timeline';
 import { partsText, isSplit } from '@/lib/shift-parts';
 import { listSlots, listNotices, slotsReady, unseenNotices } from '@/lib/slots';
-import { filled, inSlot, canSelfEdit, deadlineText } from '@/lib/slot-rules';
+import { assignSlots, byStaff, canSelfEdit, deadlineText } from '@/lib/slot-rules';
 import { Notices, DaySlots, MyShiftEdit, SeenMarker } from './SelfShift';
 
 export default async function AllShiftsPage({ searchParams }: { searchParams: Promise<{ ym?: string; d?: string; store?: string }> }) {
@@ -46,22 +46,32 @@ export default async function AllShiftsPage({ searchParams }: { searchParams: Pr
   const dayRows = rows.filter((r) => r.work_date === sel).map((r) => ({ id: r.staff_id, name: name(r.staff_id), start: r.start_min, end: r.end_min, parts: r.parts }));
   const mine = rows.filter((r) => r.staff_id === u.id);
   const editable = ready && own && open;
-  const dayShifts = rows.filter((r) => r.work_date === sel).map((r) => ({ start: r.start_min, end: r.end_min, parts: r.parts }));
+  // 日ごとに、シフトを枠へ割り当てる（同じ時間の枠が2つあっても、1人は1枠にだけ数える）
+  const asgCache = new Map<string, { count: Record<number, number>; mine: number[] }>();
+  const asgOf = (d: string) => {
+    let a = asgCache.get(d);
+    if (!a) {
+      const day = byStaff(rows.filter((r) => r.work_date === d));
+      const r = assignSlots(slots.filter((x) => x.work_date === d), day.map((x) => ({ start: x.start_min, end: x.end_min, parts: x.parts })));
+      const i = day.findIndex((x) => x.staff_id === u.id);
+      a = { count: r.count, mine: i >= 0 ? r.of[i] : [] };
+      asgCache.set(d, a);
+    }
+    return a;
+  };
   const meSel = rows.find((r) => r.staff_id === u.id && r.work_date === sel);
   const daySlots = slots.filter((x) => x.work_date === sel).map((x) => ({
-    id: x.id, start: x.start_min, end: x.end_min, label: x.label, capacity: x.capacity, filled: filled(x, dayShifts),
-    meIn: !!meSel && inSlot({ start: meSel.start_min, end: meSel.end_min, parts: meSel.parts }, x),
+    id: x.id, start: x.start_min, end: x.end_min, label: x.label, capacity: x.capacity, filled: asgOf(sel).count[x.id] ?? 0,
+    meIn: asgOf(sel).mine.includes(x.id),
     late: !canSelfEdit(x.work_date, x.start_min), // 開始の12時間前を過ぎた枠には自分では入れない
   }));
   // 枠ごとの空き（月全体）。日付の帯の「空き」印と、上の「空きのある枠」に使う
-  const shiftsOn = (d: string) => rows.filter((r) => r.work_date === d).map((r) => ({ start: r.start_min, end: r.end_min, parts: r.parts }));
-  const openSlots = slots.map((x) => ({ x, open: x.capacity - filled(x, shiftsOn(x.work_date)) }))
+  const openSlots = slots.map((x) => ({ x, open: x.capacity - (asgOf(x.work_date).count[x.id] ?? 0) }))
     .filter((o) => o.open > 0 && o.x.work_date >= now && canSelfEdit(o.x.work_date, o.x.start_min));
   const openOn = (d: string) => openSlots.filter((o) => o.x.work_date === d).reduce((a, o) => a + o.open, 0);
   const slotDays = new Set(slots.map((x) => x.work_date));
   // 自分の出勤の日の、その日に入っている枠の名前（例：出荷）
-  const labelOf = (d: string, r: { start_min: number; end_min: number; parts?: typeof rows[number]['parts'] }) =>
-    [...new Set(slots.filter((x) => x.work_date === d && x.label && inSlot({ start: r.start_min, end: r.end_min, parts: r.parts }, x)).map((x) => x.label))].join('・');
+  const labelOf = (d: string) => [...new Set(slots.filter((x) => x.work_date === d && x.label && asgOf(d).mine.includes(x.id)).map((x) => x.label))].join('・');
   const q = (o: Record<string, string>) => '?' + new URLSearchParams({ ym, store: String(storeId), ...o }).toString();
   const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
   const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
@@ -116,7 +126,7 @@ export default async function AllShiftsPage({ searchParams }: { searchParams: Pr
             <h2 className="sec">自分の{m}月の出勤（{mine.length}日）</h2>
             <div className="grid-wrap"><table className="tbl"><tbody>
               {mine.map((r) => {
-                const t = isSplit(r.parts) ? partsText(r.parts) : `${hm(r.start_min)}〜${hm(r.end_min)}`, lb = labelOf(r.work_date, r);
+                const t = isSplit(r.parts) ? partsText(r.parts) : `${hm(r.start_min)}〜${hm(r.end_min)}`, lb = labelOf(r.work_date);
                 return (
                   <tr key={r.work_date}>
                     <td>{dateLabel(r.work_date)}{lb && <> <span className="nchip">{lb}</span></>}</td>
