@@ -19,7 +19,7 @@ import { autoDraft, undoAutoDraft, saveForecastParams } from '@/lib/forecast-dat
 import { readParams, type Window as DraftWindow, type DraftDay } from '@/lib/forecast';
 import { addTask, cleanTask, deleteTask, isDate as isDay, moveTasks, setTaskDone, updateTask, type TaskInput } from '@/lib/tasks';
 import { hopeNoticeReady } from '@/lib/hope-notice';
-import { notifyLater, notifyKeys, notifyReady, saveSubscription, deleteSubscription, sendNow, newWebhookSecret, NEED_NOTIFY_SQL } from '@/lib/notify';
+import { queueTestMail, notifyLater, notifyKeys, notifyReady, saveSubscription, deleteSubscription, sendNow, newWebhookSecret, NEED_NOTIFY_SQL } from '@/lib/notify';
 import { createSlots, updateSlot, deleteSlots, moveMyShift, slotsReady, markNoticesSeen, NEED_SLOTS_SQL } from '@/lib/slots';
 import { cleanFooter, cleanItem, cleanTravel, isYm } from '@/lib/expenses';
 import { addItem, deleteItem, deleteTravel, rotateExpenseSecret, saveFooter, saveTravel, updateItem } from '@/lib/expenses-data';
@@ -779,4 +779,12 @@ export async function saveMailToAction(addr: string): Promise<Result> {
   await audit(u.id, 'notify_mail_to', { set: !!v });
   revalidatePath('/manage/notify');
   return { ok: true, message: v ? 'メールの宛先を保存しました' : 'メールでのお知らせを止めました' };
+}
+export async function testMailAction(): Promise<Result> {
+  await requireAdmin();
+  try {
+    const to = await queueTestMail();
+    if (!to) return { ok: false, error: '先に送り先のメールアドレスを保存してください' };
+    return { ok: true, message: 'テストメールを用意しました。5分以内に Gmail から届きます（Apps Script の setup が済んでいれば）' };
+  } catch { return { ok: false, error: 'データベースの準備がまだです。Supabase の SQL Editor で db/update-2026-12-09-vacancy.sql を実行してください' }; }
 }

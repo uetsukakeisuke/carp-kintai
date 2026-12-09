@@ -1,7 +1,7 @@
 'use client';
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { saveWebhookAction, renewWebhookSecretAction, testWebhookAction, saveMailToAction } from '@/app/actions';
+import { saveWebhookAction, renewWebhookSecretAction, testWebhookAction, saveMailToAction, testMailAction } from '@/app/actions';
 import { useToast } from '@/components/Toast';
 import { call, timedOut } from '@/lib/call';
 
@@ -53,6 +53,7 @@ export function MailToForm({ value }: { value: string }) {
       <label htmlFor="mail-to" className="sub" style={{ flexBasis: '100%' }}>送り先のメールアドレス</label>
       <input id="mail-to" className="in" type="email" style={{ flex: '1 1 260px', minWidth: 0 }} value={v} placeholder="例：info@（会社のアドレス）" onChange={(e) => setV(e.target.value)} />
       <button className="btn primary" disabled={pending || v === value} onClick={() => start(async () => { const r = await call(() => saveMailToAction(v)); toast(r.ok ? r.message ?? '保存しました' : r.error); })}>保存</button>
+      {value && <button className="btn" disabled={pending} onClick={() => start(async () => { const r = await call(testMailAction); toast(r.ok ? r.message ?? '用意しました' : r.error); })}>テストメールを送る</button>}
       {node}
     </div>
   );

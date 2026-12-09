@@ -170,3 +170,11 @@ export async function takeMails(limit = 20) {
     update notify_mail set sent_at = now() where id in (select id from notify_mail where sent_at is null order by id limit ${limit} for update skip locked)
     returning id, to_addr, subject, body`;
 }
+
+/** テストメールをためる（Apps Script が次に取りに来たときに送る） */
+export async function queueTestMail(): Promise<string | null> {
+  const to = await mailTo();
+  if (!to) return null;
+  await sql`insert into notify_mail (to_addr, subject, body) values (${to}, '【カープ勤怠】テストメール', ${`欠員が出たときは、このようにメールでお知らせします。\n\n${APP_ORIGIN}/manage/notify\n\n（カープ勤怠から自動で送っています）`})`;
+  return to;
+}
