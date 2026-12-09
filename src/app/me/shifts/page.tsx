@@ -66,7 +66,8 @@ export default async function AllShiftsPage({ searchParams }: { searchParams: Pr
     late: !canSelfEdit(x.work_date, x.start_min), // 開始の12時間前を過ぎた枠には自分では入れない
   }));
   // 枠ごとの空き（月全体）。日付の帯の「空き」印と、上の「空きのある枠」に使う
-  const openSlots = slots.map((x) => ({ x, open: x.capacity - (asgOf(x.work_date).count[x.id] ?? 0) }))
+  // 公開前の月は希望の段階（先着ではない）なので「空き」は出さない
+  const openSlots = !open ? [] : slots.map((x) => ({ x, open: x.capacity - (asgOf(x.work_date).count[x.id] ?? 0) }))
     .filter((o) => o.open > 0 && o.x.work_date >= now && canSelfEdit(o.x.work_date, o.x.start_min));
   const openOn = (d: string) => openSlots.filter((o) => o.x.work_date === d).reduce((a, o) => a + o.open, 0);
   const slotDays = new Set(slots.map((x) => x.work_date));
@@ -92,7 +93,7 @@ export default async function AllShiftsPage({ searchParams }: { searchParams: Pr
         ) : (
           <>
             {period?.status === 'changed' && <div className="banner warn"><span>店長がシフトを調整中です。公開されるとここに反映されます。</span></div>}
-            {!open && slots.length > 0 && <div className="banner"><span>{m}月の勤務枠です。いまは<Link href={`/me/hopes?ym=${ym}`}>シフト希望の画面</Link>で枠を押して希望を出してください。シフトが公開されたあとは、ここで空きのある枠に「入る」「変更」「やめる」ができます。</span></div>}
+            {!open && slots.length > 0 && <div className="banner"><span>{m}月の勤務枠です。いまは<Link href={`/me/hopes?ym=${ym}`}>シフト希望の画面</Link>で枠を押して希望を出してください（先着ではなく、締切のあとに店長が決めます）。シフトが公開されたあとは、ここで空きのある枠に「入る」「変更」「やめる」ができます。</span></div>}
             {openSlots.length > 0 && (
               <div className="card oslots">
                 <div className="row" style={{ marginBottom: 6 }}><b>空きのある勤務枠</b><span className="sub">{openSlots.length}件</span></div>
@@ -121,7 +122,7 @@ export default async function AllShiftsPage({ searchParams }: { searchParams: Pr
             </div>
             <div className="card"><div className="row" style={{ marginBottom: 8 }}><b>{dateLabel(sel)} に出勤する人</b><span className="sub">{dayRows.length}人</span></div>
               <Timeline rows={dayRows} meId={u.id} />
-              <DaySlots slots={daySlots} canAdd={editable && !meSel} />
+              <DaySlots slots={daySlots} canAdd={editable && !meSel} before={!open} />
               {!daySlots.length && slots.length > 0 && <p className="sub" style={{ margin: '8px 0 0' }}>この日の勤務枠はありません。「空」「枠」の印がある日を押すと見られます。</p>}</div>
             <h2 className="sec">自分の{m}月の出勤（{mine.length}日）</h2>
             <div className="grid-wrap"><table className="tbl"><tbody>

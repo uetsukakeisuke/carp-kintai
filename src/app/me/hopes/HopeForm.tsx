@@ -110,7 +110,7 @@ export function HopeForm({ year, month, initial, submitted, slots = [], otherRan
           const k = key(d), v = hopes[k], w = new Date(year, month - 1, d).getDay();
           const ds = slots.filter((s) => s.work_date === k);
           // ほかの人の希望を先に枠へ割り当て、最後に自分（押した枠を優先）
-          const asg = ds.length ? assignSlots(ds, [...(otherRanges[k] ?? []), v ? { ...rangeOf(v), prefer: pick[k] ?? null } : null]) : null;
+          const asg = ds.length ? assignSlots(ds, [...(otherRanges[k] ?? []), v ? { ...rangeOf(v), prefer: pick[k] ?? null } : null], { preferFirst: true }) : null;
           const mineIds = asg?.of.at(-1) ?? [];
           return (
             <div key={k} id={`hr-${k}`} className={`hrow${w === 0 ? ' sun' : w === 6 ? ' sat' : ''}${v ? ' on' : ''}`}>
@@ -118,16 +118,17 @@ export function HopeForm({ year, month, initial, submitted, slots = [], otherRan
               {ds.length > 0 && (
                 <div className="hslots" role="group" aria-label={`${d}日の勤務枠`}>
                   {ds.map((s) => {
-                    const me = mineIds.includes(s.id), n = asg!.count[s.id] ?? 0, full = !me && n >= s.capacity;
+                    // 希望の段階は先着ではない：人数は「いま何人が希望しているか」の目安。多くても希望は出せる
+                    const me = mineIds.includes(s.id), n = asg!.count[s.id] ?? 0, many = n > s.capacity || (!me && n >= s.capacity);
                     return (
-                      <button key={s.id} type="button" className={`hslot${me ? ' on' : ''}${full ? ' full' : ''}`} aria-pressed={me}
+                      <button key={s.id} type="button" className={`hslot${me ? ' on' : ''}${many ? ' many' : ''}`} aria-pressed={me}
                         onClick={() => {
                           if (me) { set(k, null); setPick((p) => { const q = { ...p }; delete q[k]; return q; }); return; }
                           setPick((p) => ({ ...p, [k]: s.id }));
                           set(k, { start: s.start_min, end: s.end_min, periods: null });
                         }}>
                         <span>{s.label && <b>{s.label}</b>} <span className="num">{hm(s.start_min)}〜{hm(s.end_min)}</span></span>
-                        <small className="num">{me ? '✓ 希望中' : full ? '満員' : `空き${s.capacity - n}`}（{n}/{s.capacity}人）</small>
+                        <small className="num">{me ? '✓ 希望中　' : ''}希望{n}人／枠{s.capacity}人{n > s.capacity ? '（希望多め）' : many ? '（定員分の希望あり）' : ''}</small>
                       </button>
                     );
                   })}

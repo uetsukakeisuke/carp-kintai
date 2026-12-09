@@ -29,18 +29,19 @@ export type Ranged = (SlotRange & { prefer?: number | null }) | null | undefined
  * その日のシフト（希望）を枠に割り当てる。1人は、時間の重なる枠のうち1つにしか数えない
  * （13:00〜18:00 の枠が2つあっても、1人で2枠を埋めたことにはしない）。
  * 時間の重ならない枠（入荷 9〜12 と 出荷 13〜18）なら、通しの人は両方に数える。
- * 選び方：空きのある枠 → その中で prefer（本人が押した枠）→ 重なりの長い枠 → 早い枠。並び順に早い者から割り当てる。
+ * 選び方：空きのある枠 → その中で prefer（本人が押した枠）→（preferFirst なら押した枠がいちばん先。希望の段階は先着ではないので満員でも押せる）→ 重なりの長い枠 → 早い枠。並び順に早い者から割り当てる。
  * of[i]：i番目の人が入った枠の id
  */
 /** 割り当ての順番をどの画面でも同じにする（スタッフの番号順） */
 export const byStaff = <T extends { staff_id: number }>(rs: T[]) => [...rs].sort((a, b) => a.staff_id - b.staff_id);
-export function assignSlots(slots: Slot[], ranges: Ranged[]): { count: Record<number, number>; of: number[][] } {
+export function assignSlots(slots: Slot[], ranges: Ranged[], opt: { preferFirst?: boolean } = {}): { count: Record<number, number>; of: number[][] } {
   const count: Record<number, number> = Object.fromEntries(slots.map((x) => [x.id, 0]));
   const of = ranges.map((r) => {
     if (!r) return [];
     const segs = segmentsOf(r);
     const cand = slots.filter((x) => inSlot(r, x)).map((x) => ({ x, ov: overlapMin(segs, x.start_min, x.end_min) }))
-      .sort((a, b) => Number(count[b.x.id] < b.x.capacity) - Number(count[a.x.id] < a.x.capacity)
+      .sort((a, b) => (opt.preferFirst ? Number(b.x.id === r.prefer) - Number(a.x.id === r.prefer) : 0)
+        || Number(count[b.x.id] < b.x.capacity) - Number(count[a.x.id] < a.x.capacity)
         || Number(b.x.id === r.prefer) - Number(a.x.id === r.prefer)
         || b.ov - a.ov || a.x.start_min - b.x.start_min || a.x.id - b.x.id);
     const got: Slot[] = [];

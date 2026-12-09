@@ -42,7 +42,7 @@ export default async function HopesPage({ searchParams }: { searchParams: Promis
           {sub ? <b>提出済み</b> : <b>{m}月のシフト希望{period?.hope_deadline ? `を ${Number(period.hope_deadline.slice(5, 7))}月${Number(period.hope_deadline.slice(8))}日までに` : 'を'}提出してください</b>}
           {sub && period?.hope_deadline && !locked && `　締切（${Number(period.hope_deadline.slice(5, 7))}/${Number(period.hope_deadline.slice(8))}）までは何度でも直せます。`}
           <br />{slotView.length > 0
-            ? <>基本は、あらかじめ用意された<b>勤務枠</b>を押して埋めていきます。枠に合わない日やテレワークの日は「＋ 時間を入れる」で自由に入れてください（土日も可）。</>
+            ? <>基本は、あらかじめ用意された<b>勤務枠</b>を押して希望を出します。<b>先着ではありません</b>。締切のあとに店長がまとめて決めるので、「希望多め」の枠も出したい分だけ出してください。枠に合わない日やテレワークの日は「＋ 枠以外の時間」で自由に入れてください（土日も可）。</>
             : <>出勤できる日だけ「＋ 時間を入れる」か「＋ コマで選ぶ」（授業に合わせて1〜5限から選ぶ）を押してください。</>}
           何も入れない日は出勤しない日になります。
         </span>

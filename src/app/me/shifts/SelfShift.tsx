@@ -67,13 +67,19 @@ export function Notices({ items, myDates }: { items: NoticeView[]; myDates: stri
 
 export type SlotView = { id: number; start: number; end: number; label: string; capacity: number; filled: number; meIn: boolean; late: boolean };
 /** 選んだ日の枠（人数と空き）。空きがあり、その日に出勤予定がなければ入れる */
-export function DaySlots({ slots, canAdd }: { slots: SlotView[]; canAdd: boolean }) {
+export function DaySlots({ slots, canAdd, before }: { slots: SlotView[]; canAdd: boolean; before?: boolean }) {
   const [pending, run] = useRun();
   if (!slots.length) return null;
   return (
     <div className="dslots">
       <div className="sub" style={{ marginBottom: 4 }}>この日の枠</div>
-      {slots.map((s) => {
+      {before ? slots.map((s) => (
+        <div key={s.id} className="dslot">
+          <span className="dslot-n">{s.label && <b>{s.label}</b>} <span className="num">{hm(s.start)}〜{hm(s.end)}</span></span>
+          <span className="num dslot-c">枠{s.capacity}人</span>
+          <span className="sub">希望の画面から</span>
+        </div>
+      )) : slots.map((s) => {
         const open = s.capacity - s.filled;
         return (
           <div key={s.id} className={`dslot${open <= 0 ? ' full' : ''}${s.meIn ? ' me' : ''}`}>
