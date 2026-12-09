@@ -37,7 +37,11 @@ export default async function AllShiftsPage({ searchParams }: { searchParams: Pr
     .filter((n) => (n.open ?? 0) > 0 || n.isNew)
     .sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
   const open = !!period && period.status !== 'draft'; // 公開済みの月だけ、自分で変えられる
-  const sel = sp.d && sp.d.startsWith(ym) ? sp.d : now.startsWith(ym) ? now : from;
+  // 日を選んでいないとき：今日（その月なら）。今日に枠がなく、空きのある枠があればその最初の日
+  const firstOpen = slots.find((x) => x.work_date >= now)?.work_date;
+  const sel = sp.d && sp.d.startsWith(ym) ? sp.d
+    : now.startsWith(ym) ? (slots.some((x) => x.work_date === now) || !firstOpen ? now : firstOpen)
+    : firstOpen ?? from;
   const name = (id: number) => staff.find((s) => s.id === id)?.name ?? '（他店舗）';
   const dayRows = rows.filter((r) => r.work_date === sel).map((r) => ({ id: r.staff_id, name: name(r.staff_id), start: r.start_min, end: r.end_min, parts: r.parts }));
   const mine = rows.filter((r) => r.staff_id === u.id);
@@ -49,6 +53,12 @@ export default async function AllShiftsPage({ searchParams }: { searchParams: Pr
     meIn: !!meSel && inSlot({ start: meSel.start_min, end: meSel.end_min, parts: meSel.parts }, x),
     late: !canSelfEdit(x.work_date, x.start_min), // 開始の12時間前を過ぎた枠には自分では入れない
   }));
+  // 枠ごとの空き（月全体）。日付の帯の「空き」印と、上の「空きのある枠」に使う
+  const shiftsOn = (d: string) => rows.filter((r) => r.work_date === d).map((r) => ({ start: r.start_min, end: r.end_min, parts: r.parts }));
+  const openSlots = slots.map((x) => ({ x, open: x.capacity - filled(x, shiftsOn(x.work_date)) }))
+    .filter((o) => o.open > 0 && o.x.work_date >= now && canSelfEdit(o.x.work_date, o.x.start_min));
+  const openOn = (d: string) => openSlots.filter((o) => o.x.work_date === d).reduce((a, o) => a + o.open, 0);
+  const slotDays = new Set(slots.map((x) => x.work_date));
   // 自分の出勤の日の、その日に入っている枠の名前（例：出荷）
   const labelOf = (d: string, r: { start_min: number; end_min: number; parts?: typeof rows[number]['parts'] }) =>
     [...new Set(slots.filter((x) => x.work_date === d && x.label && inSlot({ start: r.start_min, end: r.end_min, parts: r.parts }, x)).map((x) => x.label))].join('・');
@@ -67,23 +77,42 @@ export default async function AllShiftsPage({ searchParams }: { searchParams: Pr
         {stores.length > 1 && <div className="chips" style={{ marginBottom: 10 }}>{stores.map((s) => <Link key={s.id} className={`btn${s.id === storeId ? ' primary' : ''}`} href={`/me/shifts?ym=${ym}&store=${s.id}`}>{s.name}</Link>)}</div>}
         {own && <SeenMarker unseen={unseen} />}
         {own && <Notices myDates={mine.map((r) => r.work_date)} items={noticeView} />}
-        {!rows.length ? (
+        {!rows.length && !slots.length ? (
           <div className="empty"><b>{m}月のシフトはまだ公開されていません</b>店長がシフトを確定すると、ここで全員のシフトを見られます。</div>
         ) : (
           <>
             {period?.status === 'changed' && <div className="banner warn"><span>店長がシフトを調整中です。公開されるとここに反映されます。</span></div>}
+            {!open && slots.length > 0 && <div className="banner"><span>{m}月の勤務枠です。いまは<Link href={`/me/hopes?ym=${ym}`}>シフト希望の画面</Link>で枠を押して希望を出してください。シフトが公開されたあとは、ここで空きのある枠に「入る」「変更」「やめる」ができます。</span></div>}
+            {openSlots.length > 0 && (
+              <div className="card oslots">
+                <div className="row" style={{ marginBottom: 6 }}><b>空きのある勤務枠</b><span className="sub">{openSlots.length}件</span></div>
+                <div className="oslot-list">
+                  {openSlots.slice(0, 12).map(({ x, open: n }) => (
+                    <Link key={x.id} href={`/me/shifts${q({ d: x.work_date })}`} scroll={false} className={`oslot${x.work_date === sel ? ' on' : ''}`}>
+                      <b>{dateLabel(x.work_date)}</b>
+                      <span className="num">{hm(x.start_min)}〜{hm(x.end_min)}</span>
+                      {x.label && <span className="nchip">{x.label}</span>}
+                      <span className="oslot-n">空き{n}人</span>
+                    </Link>
+                  ))}
+                </div>
+                {openSlots.length > 12 && <p className="sub" style={{ margin: '6px 0 0' }}>ほか{openSlots.length - 12}件は、下の日付を押すと見られます</p>}
+              </div>
+            )}
             <div className="daystrip">
               {Array.from({ length: nd }, (_, i) => ymd(y, m, i + 1)).map((k) => (
                 <Link key={k} href={`/me/shifts${q({ d: k })}`} scroll={false} aria-current={k === sel ? 'true' : undefined}>
                   <b style={{ color: weekday(k) === 0 ? 'var(--sun)' : weekday(k) === 6 ? 'var(--sat)' : undefined }}>{Number(k.slice(8))}</b>
                   <small>{WD[weekday(k)]}</small>
                   <small style={{ color: 'var(--ok)', height: 14 }}>{mine.some((r) => r.work_date === k) ? '出勤' : ''}</small>
+                  <small className={openOn(k) ? 'ds-open' : 'ds-slot'}>{openOn(k) ? `空${openOn(k)}` : slotDays.has(k) ? '枠' : ''}</small>
                 </Link>
               ))}
             </div>
             <div className="card"><div className="row" style={{ marginBottom: 8 }}><b>{dateLabel(sel)} に出勤する人</b><span className="sub">{dayRows.length}人</span></div>
               <Timeline rows={dayRows} meId={u.id} />
-              <DaySlots slots={daySlots} canAdd={editable && !meSel} /></div>
+              <DaySlots slots={daySlots} canAdd={editable && !meSel} />
+              {!daySlots.length && slots.length > 0 && <p className="sub" style={{ margin: '8px 0 0' }}>この日の勤務枠はありません。「空」「枠」の印がある日を押すと見られます。</p>}</div>
             <h2 className="sec">自分の{m}月の出勤（{mine.length}日）</h2>
             <div className="grid-wrap"><table className="tbl"><tbody>
               {mine.map((r) => {
@@ -98,7 +127,7 @@ export default async function AllShiftsPage({ searchParams }: { searchParams: Pr
               })}
               {!mine.length && <tr><td className="sub">出勤予定はありません</td></tr>}
             </tbody></table></div>
-            <h2 className="sec">月間一覧</h2>
+            {rows.length > 0 && <h2 className="sec">月間一覧</h2>}
           </>
         )}
       </div>

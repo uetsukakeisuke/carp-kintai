@@ -14,6 +14,14 @@ const KEY = 'kintai-hope-last';
 
 /** 1日の希望。periods があれば「授業のコマ」で選んだ日（間の時間は入らない）、なければ開始〜終了 */
 type Hope = { start: number; end: number; periods: number[] | null };
+export type HopeSlot = { id: number; date: string; start: number; end: number; label: string; capacity: number; others: number };
+/** 希望がその枠に入っているか（枠と1時間以上重なる。短い枠は枠の長さ） */
+const inS = (v: Hope | undefined, s: HopeSlot) => {
+  if (!v) return false;
+  const segs = v.periods ? periodParts(v.periods) : [[v.start, v.end] as [number, number]];
+  const ov = segs.reduce((a, [x, y]) => a + Math.max(0, Math.min(y, s.end) - Math.max(x, s.start)), 0);
+  return ov >= Math.min(60, s.end - s.start);
+};
 const fromPeriods = (ns: number[]): Hope => {
   const ps = periodParts(ns);
   return ps.length ? { start: ps[0][0], end: ps[ps.length - 1][1], periods: [...ns].sort((a, b) => a - b) } : { start: PERIODS[0].s, end: PERIODS[0].e, periods: [] };
@@ -21,7 +29,7 @@ const fromPeriods = (ns: number[]): Hope => {
 const minutes = (v: Hope) => (v.periods ? periodParts(v.periods).reduce((a, [s, e]) => a + e - s, 0) : v.end - v.start);
 const isBad = (v: Hope) => (v.periods ? v.periods.length === 0 : v.end <= v.start);
 
-export function HopeForm({ year, month, initial, submitted }: { year: number; month: number; initial: { date: string; start: number; end: number; parts: Part[] | null }[]; submitted: boolean }) {
+export function HopeForm({ year, month, initial, submitted, slots = [] }: { year: number; month: number; initial: { date: string; start: number; end: number; parts: Part[] | null }[]; submitted: boolean; slots?: HopeSlot[] }) {
   const nd = new Date(year, month, 0).getDate();
   const [hopes, setHopes] = useState<Record<string, Hope>>(() => Object.fromEntries(initial.map((h) => [h.date, { start: h.start, end: h.end, periods: periodsOf(h.parts) }])));
   const [last, setLast] = useState<Hope>({ start: 600, end: 1020, periods: null }); // 最後に入れた時間
@@ -105,9 +113,24 @@ export function HopeForm({ year, month, initial, submitted }: { year: number; mo
       <div className="hope-list">
         {Array.from({ length: nd }, (_, i) => i + 1).map((d) => {
           const k = key(d), v = hopes[k], w = new Date(year, month - 1, d).getDay();
+          const ds = slots.filter((s) => s.date === k);
           return (
             <div key={k} id={`hr-${k}`} className={`hrow${w === 0 ? ' sun' : w === 6 ? ' sat' : ''}${v ? ' on' : ''}`}>
               <div className="dt"><b>{month}/{d}</b><small>{WD[w]}曜日</small></div>
+              {ds.length > 0 && (
+                <div className="hslots" role="group" aria-label={`${d}日の勤務枠`}>
+                  {ds.map((s) => {
+                    const me = inS(v, s), n = s.others + (me ? 1 : 0), full = !me && s.others >= s.capacity;
+                    return (
+                      <button key={s.id} type="button" className={`hslot${me ? ' on' : ''}${full ? ' full' : ''}`} aria-pressed={me}
+                        onClick={() => set(k, me ? null : { start: s.start, end: s.end, periods: null })}>
+                        <span>{s.label && <b>{s.label}</b>} <span className="num">{hm(s.start)}〜{hm(s.end)}</span></span>
+                        <small className="num">{me ? '✓ 希望中' : full ? '満員' : `空き${s.capacity - n}`}（{n}/{s.capacity}人）</small>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               {v ? (
                 <div className="hbody">
                   <div className="hmode" role="group" aria-label={`${d}日の入れ方`}>
@@ -144,7 +167,7 @@ export function HopeForm({ year, month, initial, submitted }: { year: number; mo
                 </div>
               ) : (
                 <div className="hadd">
-                  <button className="addbtn" onClick={() => set(k, last)}>＋ 時間を入れる</button>
+                  <button className="addbtn" onClick={() => set(k, last)}>＋ {ds.length ? '枠以外の時間' : '時間を入れる'}</button>
                   <button className="addbtn alt" onClick={() => set(k, fromPeriods(lastP))}>＋ コマで選ぶ</button>
                 </div>
               )}

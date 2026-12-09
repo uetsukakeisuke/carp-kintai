@@ -1202,3 +1202,20 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
 }
 .ex-pick .ex-row { grid-template-columns: 28px minmax(0, 1fr) auto; cursor: pointer }
 .ex-pick input[type=checkbox] { width: 20px; height: 20px }
+
+/* スタッフ：勤務枠 */
+.daystrip a small.ds-open { color: #fff; background: var(--accent); border-radius: 99px; padding: 0 6px; font-weight: 700; height: 16px; line-height: 16px }
+.daystrip a small.ds-slot { color: var(--muted); height: 16px }
+.oslots { margin-bottom: 12px }
+.oslot-list { display: grid; gap: 6px }
+.oslot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 12px; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; text-decoration: none; color: var(--ink); background: var(--surface) }
+.oslot.on { border-color: var(--accent); background: var(--accent-soft) }
+.oslot-n { margin-left: auto; font-weight: 700; color: var(--accent) }
+
+/* 希望提出：勤務枠 */
+.hslots { grid-column: 2; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px }
+.hslot { display: grid; gap: 2px; text-align: left; min-height: 48px; padding: 7px 10px; border: 1.5px solid var(--accent); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; cursor: pointer }
+.hslot small { font-size: 12px; color: var(--accent); font-weight: 700 }
+.hslot.on { background: var(--accent); color: #fff } .hslot.on small { color: #fff }
+.hslot.full { border-color: var(--line); color: var(--muted) } .hslot.full small { color: var(--muted) }
+.hrow > .hbody, .hrow > .hadd { grid-column: 2 }
