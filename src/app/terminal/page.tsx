@@ -4,12 +4,15 @@ import { listStaff, punchesBetween, publishedShifts } from '@/lib/data';
 import { summarizeDay } from '@/lib/calc';
 import { jstParts, addDays } from '@/lib/time';
 import { TerminalBoard } from './TerminalBoard';
+import { after } from 'next/server';
+import { checkWorkAlerts } from '@/lib/work-alerts';
 
 export const dynamic = 'force-dynamic';
 
 export default async function TerminalPage() {
   const t = await currentTerminal();
   if (!t) redirect('/login');
+  after(() => checkWorkAlerts().catch(() => {})); // 入口のiPadは1分ごとに画面を更新するので、その間に連続勤務を見回る
   const now = jstParts();
   const staff = await listStaff({ storeId: t.store_id });
   const [punches, shifts] = await Promise.all([punchesBetween(addDays(now.date, -1), now.date), publishedShifts(now.date, now.date, { storeId: t.store_id })]);

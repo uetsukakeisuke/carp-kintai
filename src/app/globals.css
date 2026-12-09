@@ -1170,3 +1170,5 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
 .fp-unknown { gap: 8px }
 .banner.push-prompt { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; margin-bottom: 12px }
 .flag.f-ok { background: var(--ok-soft); color: var(--ok) }
+.banner.work-alert { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; text-decoration: none; color: inherit; margin-bottom: 12px }
+.banner.work-alert .btn { flex: none }

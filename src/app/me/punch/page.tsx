@@ -12,6 +12,7 @@ import { LedgerBrief } from '@/components/LedgerBrief';
 import { partsText, isSplit } from '@/lib/shift-parts';
 import { hopeRequestFor } from '@/lib/hope-notice';
 import { PushPrompt } from '@/components/PushToggle';
+import { workAlert } from '@/lib/work-rules';
 import Link from '@/components/IntentLink';
 
 export default async function PunchPage() {
@@ -27,8 +28,23 @@ export default async function PunchPage() {
   // シフトがある日は、予定表と受発注の入荷・出荷をまとめて出す（シフト前に確認できるように）
   const brief = plan && ledger ? ledger.byDate.get(day.date) ?? null : null;
   const showLedger = !!(plan && ledger && (brief || tasks.length > 0));
+  const alert = workAlert(day.punches, day.minute);
+  const lastP = day.punches[day.punches.length - 1] as (typeof day.punches)[number] & { via?: string };
+  const autoOut = lastP?.kind === 'out' && lastP.via === 'auto' ? lastP.minute : null;
+  const hmm = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;
   return (
     <div className="narrow">
+      {alert.kind === 'break' && (
+        <div className="banner bad work-alert" role="alert">
+          <span><b>休憩を取ってください。</b>休憩なしで{Math.floor(alert.min / 60)}時間{alert.min % 60}分働いています。<b>{hmm(alert.outAt)}</b>になると自動で退勤になります。</span>
+        </div>
+      )}
+      {autoOut !== null && (
+        <Link className="banner bad work-alert" href={`/me/calendar?ym=${day.date.slice(0, 7)}&d=${day.date}`}>
+          <span><b>{hmm(autoOut)}に自動で退勤にしました。</b>休憩なしで8時間に達したためです。まだ働いていた場合は、退勤時刻の修正を申請してください。</span>
+          <span className="btn primary">修正を申請する</span>
+        </Link>
+      )}
       {req && (
         <Link className="banner warn hope-req" href={`/me/hopes?ym=${req.year}-${String(req.month).padStart(2, '0')}`}>
           <span><b>{req.month}月のシフト希望を提出してください</b>{req.deadline && <>（締切 {Number(req.deadline.slice(5, 7))}/{Number(req.deadline.slice(8))}）</>}</span>

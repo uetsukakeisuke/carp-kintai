@@ -41,7 +41,7 @@ export const newWebhookSecret = () => randomBytes(24).toString('base64url');
 /** 通知の宛先：スタッフの id、または「店舗のスタッフ全員」「管理者全員」 */
 export type To = { staffIds?: number[]; storeStaff?: number; managers?: boolean; except?: number };
 export type Msg = {
-  kind: 'hope_request' | 'hope_reminder' | 'vacancy' | 'shift_change' | 'correction_request' | 'correction_result' | 'shift_published' | 'test';
+  kind: 'hope_request' | 'hope_reminder' | 'vacancy' | 'shift_change' | 'correction_request' | 'correction_result' | 'shift_published' | 'break_alert' | 'auto_out' | 'test';
   title: string; // 例：空きが出ました
   body: string; // 例：12/10(木) 出荷 13:00〜18:00 に空きが1人
   url: string; // アプリ内のパス（例 /me/shifts?d=2026-12-10）

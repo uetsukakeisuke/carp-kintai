@@ -32,9 +32,9 @@ function importPayslips() {
   }
 }
 
-// アプリからのお知らせメール（欠員など）を Gmail で送る（5分ごと）
+// 5分ごと：アプリに連続勤務の見回り（休憩のお知らせ・8時間で自動退勤）をさせ、お知らせメール（欠員など）を Gmail で送る
 function sendAppMails() {
-  const res = UrlFetchApp.fetch('${appUrl}/api/notify/mails', { headers: { 'x-import-secret': SECRET }, muteHttpExceptions: true });
+  const res = UrlFetchApp.fetch('${appUrl}/api/notify/tick', { headers: { 'x-import-secret': SECRET }, muteHttpExceptions: true });
   if (res.getResponseCode() !== 200) { console.log('mails → ' + res.getResponseCode()); return; }
   const mails = JSON.parse(res.getContentText()).mails || [];
   mails.forEach(function (m) { GmailApp.sendEmail(m.to, m.subject, m.body, { name: 'カープ勤怠' }); });
