@@ -16,7 +16,7 @@ const ACCEPT = 'image/*,application/pdf';
 const MAX_FILES = 6;
 const MAX_BYTES = 4_000_000;
 /** 選んだファイルを確かめて、写真は縮める。だめなものは理由を返す */
-async function prepare(list: FileList | null, already: number): Promise<{ files: File[]; error: string | null }> {
+async function prepare(list: FileList | File[] | null, already: number): Promise<{ files: File[]; error: string | null }> {
   const picked = Array.from(list ?? []);
   if (!picked.length) return { files: [], error: null };
   if (already + picked.length > MAX_FILES) return { files: [], error: `添付は1つの予定に${MAX_FILES}件までです` };
@@ -29,6 +29,34 @@ async function prepare(list: FileList | null, already: number): Promise<{ files:
     out.push(g);
   }
   return { files: out, error: null };
+}
+/** 貼り付け・ドロップで来たファイル。スクショは名前が「image.png」なので日時の名前にする */
+function filesOf(dt: DataTransfer | null): File[] {
+  if (!dt) return [];
+  const list = dt.files?.length ? Array.from(dt.files) : Array.from(dt.items ?? []).filter((i) => i.kind === 'file').map((i) => i.getAsFile()).filter((f): f is File => !!f);
+  const now = new Date(), p2 = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${p2(now.getMonth() + 1)}${p2(now.getDate())}_${p2(now.getHours())}${p2(now.getMinutes())}${p2(now.getSeconds())}`;
+  return list.map((f, i) => (/^image\.\w+$/i.test(f.name) || !f.name
+    ? new File([f], `スクリーンショット_${stamp}${list.length > 1 ? `_${i + 1}` : ''}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type })
+    : f));
+}
+/** ファイルをドラッグしているか（文字のドラッグでは反応しない） */
+const dragsFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+/** ドロップ・貼り付けの受け口。右クリック→「貼り付け」が出るように、文字を入れられる枠にして、文字は入れさせない */
+function DropPaste({ onFiles, disabled }: { onFiles: (f: File[]) => void; disabled?: boolean }) {
+  const [over, setOver] = useState(false);
+  return (
+    <div className={`tk-drop${over ? ' over' : ''}`} contentEditable={!disabled} suppressContentEditableWarning role="textbox" aria-label="画像・PDFの貼り付け・ドロップ先"
+      tabIndex={0}
+      onBeforeInput={(e) => e.preventDefault()}
+      onKeyDown={(e) => { if (!(e.ctrlKey || e.metaKey) && e.key !== 'Tab') e.preventDefault(); }}
+      onPaste={(e) => { e.preventDefault(); const f = filesOf(e.clipboardData); if (f.length) onFiles(f); }}
+      onDragOver={(e) => { if (dragsFiles(e)) { e.preventDefault(); setOver(true); } }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => { e.preventDefault(); e.stopPropagation(); setOver(false); const f = filesOf(e.dataTransfer); if (f.length) onFiles(f); }}>
+      <span contentEditable={false}>ここにドロップ／右クリック→貼り付け（Ctrl+V）</span>
+    </div>
+  );
 }
 const formOf = (files: File[]) => { const fd = new FormData(); for (const f of files) fd.append('files', f, f.name); return fd; };
 
@@ -100,6 +128,7 @@ export function TaskBoard(p: { storeId: number; date: string; today: string; ite
         </section>
       )}
 
+      <p className="sub tk-hint">📎 画像・PDFは、入力欄に<b>貼り付け</b>（右クリック→貼り付け／Ctrl+V）や<b>ドラッグ＆ドロップ</b>でも付けられます。</p>
       <section className="card tk-sec">
         <div className="tk-sh"><b>全体</b><span className="sub">その日に出勤する人みんなに見えます</span></div>
         {lines(list(null))}
@@ -140,7 +169,8 @@ function AddRow({ placeholder, onAdd, busy, extra }: {
   const ref = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const submit = () => { if (title.trim()) onAdd({ title, kind, at, files }, () => { setTitle(''); setAt(''); setKind('task'); setFiles([]); setErr(null); ref.current?.focus(); }); };
-  const pick = async (l: FileList | null) => {
+  const [over, setOver] = useState(false);
+  const pick = async (l: FileList | File[] | null) => {
     setReading(true);
     const r = await prepare(l, files.length);
     setReading(false);
@@ -149,11 +179,16 @@ function AddRow({ placeholder, onAdd, busy, extra }: {
     if (fileRef.current) fileRef.current.value = '';
   };
   return (
-    <form className="tk-add" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+    <form className={`tk-add${over ? ' over' : ''}`} onSubmit={(e) => { e.preventDefault(); submit(); }}
+      onDragOver={(e) => { if (dragsFiles(e)) { e.preventDefault(); setOver(true); } }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false); }}
+      onDrop={(e) => { if (!dragsFiles(e)) return; e.preventDefault(); setOver(false); pick(filesOf(e.dataTransfer)); }}>
       {extra}
       <div className="tk-add-line">
-        <input ref={ref} className="in tk-add-t" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={placeholder} aria-label="追加する内容" maxLength={200} />
-        <label className="btn ghost tk-clip" title="画像・PDFを付ける">
+        <input ref={ref} className="in tk-add-t" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={placeholder} aria-label="追加する内容" maxLength={200}
+          title="画像はここに貼り付け（右クリック→貼り付け／Ctrl+V）やドロップでも付けられます"
+          onPaste={(e) => { const f = filesOf(e.clipboardData); if (f.length) { e.preventDefault(); pick(f); } }} />
+        <label className="btn ghost tk-clip" title="画像・PDFを選ぶ（ドロップ・貼り付けでも付けられます）">
           <span aria-hidden="true">📎</span><span className="sr">画像・PDFを付ける</span>
           <input ref={fileRef} type="file" accept={ACCEPT} multiple hidden onChange={(e) => pick(e.target.files)} />
         </label>
@@ -203,22 +238,30 @@ function EditForm({ t, staff, busy, onSave, onDelete, onAttach, onUnattach, toas
   const [kind, setKind] = useState(t.kind);
   const [sid, setSid] = useState(t.staffId ?? 0);
   const [date, setDate] = useState(t.date);
+  const take = async (l: File[]) => {
+    if (!l.length) return;
+    const r = await prepare(l, t.files?.length ?? 0);
+    if (r.error) toast(r.error); else if (r.files.length) onAttach(r.files);
+  };
+  // 内容・メモの欄に画像を貼り付けたら、文字ではなく添付にする
+  const pasteFiles = (e: React.ClipboardEvent) => { const f = filesOf(e.clipboardData); if (f.length) { e.preventDefault(); take(f); } };
   return (
-    <div className="tk-form">
-      <label className="field"><span>内容</span><input className="in" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} /></label>
-      <label className="field"><span>メモ（くわしく）</span><textarea className="in" rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} /></label>
+    <div className="tk-form"
+      onDragOver={(e) => { if (dragsFiles(e)) e.preventDefault(); }}
+      onDrop={(e) => { if (!dragsFiles(e)) return; e.preventDefault(); take(filesOf(e.dataTransfer)); }}>
+      <label className="field"><span>内容</span><input className="in" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} onPaste={pasteFiles} /></label>
+      <label className="field"><span>メモ（くわしく）</span><textarea className="in" rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} onPaste={pasteFiles} /></label>
       <div className="field">
         <span>添付（画像・PDF。押すとすぐ付きます）</span>
         <TaskFiles files={t.files ?? []} busy={busy} onRemove={(id) => onUnattach(id, t.files?.find((f) => f.id === id)?.name ?? '')} />
         {(t.files?.length ?? 0) < MAX_FILES && (
-          <label className="btn ghost tk-clip-l">
-            📎 画像・PDFを付ける
-            <input type="file" accept={ACCEPT} multiple hidden disabled={busy} onChange={async (e) => {
-              const r = await prepare(e.target.files, t.files?.length ?? 0);
-              e.target.value = '';
-              if (r.error) toast(r.error); else if (r.files.length) onAttach(r.files);
-            }} />
-          </label>
+          <div className="tk-attach-row">
+            <label className="btn ghost tk-clip-l">
+              📎 ファイルを選ぶ
+              <input type="file" accept={ACCEPT} multiple hidden disabled={busy} onChange={async (e) => { const l = e.target.files; await take(l ? Array.from(l) : []); e.target.value = ''; }} />
+            </label>
+            <DropPaste onFiles={take} disabled={busy} />
+          </div>
         )}
       </div>
       <div className="tk-form-row">

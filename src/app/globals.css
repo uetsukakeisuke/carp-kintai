@@ -1249,3 +1249,11 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
 .tk-light { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.88); display: grid; grid-template-rows: 1fr auto; padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)) }
 .tk-light img { width: 100%; height: 100%; object-fit: contain; min-height: 0 }
 .tk-light-bar { display: flex; gap: 8px; justify-content: center; padding-top: 10px }
+
+.tk-add.over, .tk-form:has(.tk-drop.over) { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 10px }
+.tk-attach-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; margin-top: 4px }
+.tk-attach-row .tk-clip-l { margin-top: 0 }
+.tk-drop { flex: 1 1 220px; min-height: 44px; display: flex; align-items: center; justify-content: center; padding: 6px 12px; border: 1.5px dashed var(--line); border-radius: 8px; color: var(--muted); font-size: 13px; text-align: center; caret-color: transparent; cursor: copy; background: var(--surface) }
+.tk-drop:focus { outline: none; border-color: var(--accent); color: var(--accent) }
+.tk-drop.over { border-color: var(--accent); background: var(--accent-soft); color: var(--accent) }
+.tk-hint { margin: 0 0 8px }
