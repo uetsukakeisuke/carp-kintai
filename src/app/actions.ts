@@ -17,6 +17,7 @@ import { newCalToken, dropCalToken } from '@/lib/calendar';
 import { createApiKey, revokeApiKey, isScope } from '@/lib/apikeys';
 import { autoDraft, undoAutoDraft, saveForecastParams } from '@/lib/forecast-data';
 import { readParams, type Window as DraftWindow, type DraftDay } from '@/lib/forecast';
+import { addFiles, deleteFile, MAX_FILES } from '@/lib/task-files';
 import { addTask, cleanTask, deleteTask, isDate as isDay, moveTasks, setTaskDone, updateTask, type TaskInput } from '@/lib/tasks';
 import { hopeNoticeReady } from '@/lib/hope-notice';
 import { queueTestMail, notifyLater, notifyKeys, notifyReady, saveSubscription, deleteSubscription, sendNow, newWebhookSecret, NEED_NOTIFY_SQL } from '@/lib/notify';
@@ -24,7 +25,7 @@ import { createSlots, updateSlot, deleteSlots, moveMyShift, slotsReady, markNoti
 import { cleanFooter, cleanItem, cleanTravel, isYm } from '@/lib/expenses';
 import { addItem, addItems, deleteItem, deleteTravel, rotateExpenseSecret, saveFooter, saveTravel, updateItem } from '@/lib/expenses-data';
 
-type Result = { ok: true; message?: string } | { ok: false; error: string };
+type Result = { ok: true; message?: string; id?: number } | { ok: false; error: string };
 const KINDS: PunchKind[] = ['in', 'break_start', 'break_end', 'out'];
 const PUNCH_LABEL: Record<PunchKind, string> = { in: '出勤', break_start: '休憩開始', break_end: '休憩終了', out: '退勤' };
 const isDate = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -562,9 +563,9 @@ export async function addTaskAction(input: Partial<TaskInput>): Promise<Result> 
   const t = cleanTask(input);
   if (typeof t === 'string') return { ok: false, error: t };
   const e = await addTask(u.id, t);
-  if (e) return { ok: false, error: e };
+  if (typeof e === 'string') return { ok: false, error: e };
   taskPaths();
-  return { ok: true, message: '追加しました' };
+  return { ok: true, message: '追加しました', id: e };
 }
 export async function updateTaskAction(id: number, input: Partial<TaskInput>): Promise<Result> {
   const u = await requireManager();
@@ -580,6 +581,23 @@ export async function deleteTaskAction(id: number): Promise<Result> {
   if (!(await deleteTask(u.id, Number(id)))) return { ok: false, error: 'すでに消されています' };
   taskPaths();
   return { ok: true, message: '消しました' };
+}
+/** 予定に画像・PDFを付ける（フォームの files に入れて送る） */
+export async function addTaskFilesAction(taskId: number, form: FormData): Promise<Result> {
+  const u = await requireManager();
+  const list = form.getAll('files').filter((f): f is File => typeof f === 'object' && f !== null && 'arrayBuffer' in f).slice(0, MAX_FILES);
+  if (!list.length) return { ok: false, error: 'ファイルを選んでください' };
+  const files = await Promise.all(list.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })));
+  const e = await addFiles(u.id, Number(taskId), files);
+  if (e) return { ok: false, error: e };
+  taskPaths();
+  return { ok: true, message: `${files.length}件を添付しました` };
+}
+export async function deleteTaskFileAction(id: number): Promise<Result> {
+  const u = await requireManager();
+  if (!(await deleteFile(u.id, Number(id)))) return { ok: false, error: 'すでに消されています' };
+  taskPaths();
+  return { ok: true, message: '添付を外しました' };
 }
 export async function moveTasksAction(ids: number[], to: string): Promise<Result> {
   const u = await requireManager();

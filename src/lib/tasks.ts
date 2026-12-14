@@ -3,6 +3,7 @@ import { sql, audit } from './db';
 import { addDays, jstParts } from './time';
 import { isManager, type User } from './auth';
 import type { TaskItem } from '@/components/TaskList';
+import { filesOf, type TaskFile } from './task-files';
 
 // 予定表（その日の業務内容・作業）。上塚さん・店長が書き、スタッフは見て「済」にする。
 export type TaskKind = 'task' | 'note';
@@ -10,6 +11,12 @@ export interface DayTask {
   id: number; store_id: number; work_date: string; staff_id: number | null; kind: TaskKind;
   title: string; note: string | null; at_min: number | null; first_date: string;
   done_at: Date | null; done_by: number | null; done_by_name: string | null; staff_name: string | null;
+  files?: TaskFile[];
+}
+/** 添付（画像・PDF）の一覧を付ける */
+async function withFiles(rows: DayTask[]): Promise<DayTask[]> {
+  const m = await filesOf(rows.map((r) => r.id));
+  return m.size ? rows.map((r) => ({ ...r, files: m.get(r.id) ?? [] })) : rows;
 }
 export type TaskInput = { storeId: number; date: string; staffId: number | null; kind: TaskKind; title: string; note: string | null; atMin: number | null };
 
@@ -42,7 +49,7 @@ export async function storeOf(staffId: number): Promise<number | null> {
 export async function tasksForDay(storeId: number, date: string) {
   return sql<DayTask[]>`select t.id, t.store_id, t.work_date, t.staff_id, t.kind, t.title, t.note, t.at_min, t.first_date, t.done_at, t.done_by, d.name as done_by_name, s.name as staff_name
     from day_tasks t left join staff d on d.id = t.done_by left join staff s on s.id = t.staff_id
-    where t.store_id = ${storeId} and t.work_date = ${date} order by t.staff_id nulls first, t.at_min nulls last, t.id`;
+    where t.store_id = ${storeId} and t.work_date = ${date} order by t.staff_id nulls first, t.at_min nulls last, t.id`.then(withFiles);
 }
 /** スタッフに見せる分：全体＋その人の作業 */
 export async function tasksForStaff(staffId: number, from: string, to = from) {
@@ -51,14 +58,14 @@ export async function tasksForStaff(staffId: number, from: string, to = from) {
     from day_tasks t left join staff d on d.id = t.done_by left join staff s on s.id = t.staff_id
     where t.store_id = coalesce((select store_id from staff where id = ${staffId}), (select id from stores where active order by sort, id limit 1))
       and t.work_date between ${from} and ${to}
-    and (t.staff_id is null or t.staff_id = ${staffId}) order by t.work_date, t.staff_id nulls first, t.at_min nulls last, t.id`;
+    and (t.staff_id is null or t.staff_id = ${staffId}) order by t.work_date, t.staff_id nulls first, t.at_min nulls last, t.id`.then(withFiles);
 }
 /** スタッフのカレンダー用：その店舗の予定表をすべて（全体・自分・ほかの人の作業）。その日に何があるかを全員が見られるように */
 export async function tasksOfStore(storeId: number, from: string, to = from) {
   return sql<DayTask[]>`select t.id, t.store_id, t.work_date, t.staff_id, t.kind, t.title, t.note, t.at_min, t.first_date, t.done_at, t.done_by, d.name as done_by_name, s.name as staff_name
     from day_tasks t left join staff d on d.id = t.done_by left join staff s on s.id = t.staff_id
     where t.store_id = ${storeId} and t.work_date between ${from} and ${to}
-    order by t.work_date, t.staff_id nulls first, t.at_min nulls last, t.id`;
+    order by t.work_date, t.staff_id nulls first, t.at_min nulls last, t.id`.then(withFiles);
 }
 /** 日ごとの件数（週の帯に出す） */
 export async function taskCounts(storeId: number, from: string, to: string) {
@@ -71,7 +78,7 @@ export async function leftovers(storeId: number, before: string) {
   return sql<DayTask[]>`select t.id, t.store_id, t.work_date, t.staff_id, t.kind, t.title, t.note, t.at_min, t.first_date, t.done_at, t.done_by, d.name as done_by_name, s.name as staff_name
     from day_tasks t left join staff d on d.id = t.done_by left join staff s on s.id = t.staff_id
     where t.store_id = ${storeId} and t.kind = 'task' and t.done_at is null
-    and t.work_date < ${before} and t.work_date >= ${addDays(before, -14)} order by t.work_date, t.staff_id nulls first, t.id`;
+    and t.work_date < ${before} and t.work_date >= ${addDays(before, -14)} order by t.work_date, t.staff_id nulls first, t.id`.then(withFiles);
 }
 
 async function validStaff(staffId: number | null) {
@@ -84,13 +91,13 @@ async function validStore(storeId: number) {
   return !!s;
 }
 
-export async function addTask(actorId: number, t: TaskInput): Promise<string | null> {
+export async function addTask(actorId: number, t: TaskInput): Promise<string | number> {
   if (!(await validStore(t.storeId))) return '店舗が見つかりません';
   if (!(await validStaff(t.staffId))) return '担当のスタッフが見つかりません';
-  await sql`insert into day_tasks (store_id, work_date, staff_id, kind, title, note, at_min, first_date, created_by)
-    values (${t.storeId}, ${t.date}, ${t.staffId}, ${t.kind}, ${t.title}, ${t.note}, ${t.atMin}, ${t.date}, ${actorId})`;
+  const [r] = await sql<{ id: number }[]>`insert into day_tasks (store_id, work_date, staff_id, kind, title, note, at_min, first_date, created_by)
+    values (${t.storeId}, ${t.date}, ${t.staffId}, ${t.kind}, ${t.title}, ${t.note}, ${t.atMin}, ${t.date}, ${actorId}) returning id`;
   await audit(actorId, 'task_add', { date: t.date, staffId: t.staffId, title: t.title });
-  return null;
+  return r.id;
 }
 export async function updateTask(actorId: number, id: number, t: TaskInput): Promise<string | null> {
   if (!(await validStaff(t.staffId))) return '担当のスタッフが見つかりません';
@@ -137,4 +144,5 @@ export async function setTaskDone(u: User, id: number, done: boolean): Promise<s
 export const toItem = (t: DayTask): TaskItem => ({
   id: t.id, staffId: t.staff_id, kind: t.kind, title: t.title, note: t.note, atMin: t.at_min, firstDate: t.first_date, date: t.work_date,
   doneAt: t.done_at ? new Date(t.done_at).toISOString() : null, doneBy: t.done_by_name, staffName: t.staff_name,
+  files: t.files ?? [],
 });

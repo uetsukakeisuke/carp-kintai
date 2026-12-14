@@ -1,8 +1,9 @@
 'use client';
 import { useEffect, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { addTaskAction, updateTaskAction, deleteTaskAction, moveTasksAction, toggleTaskAction } from '@/app/actions';
-import { TaskLine, type TaskItem } from '@/components/TaskList';
+import { addTaskAction, updateTaskAction, deleteTaskAction, moveTasksAction, toggleTaskAction, addTaskFilesAction, deleteTaskFileAction } from '@/app/actions';
+import { shrinkImage } from '@/lib/shrink-image';
+import { TaskLine, TaskFiles, type TaskItem } from '@/components/TaskList';
 import { useToast } from '@/components/Toast';
 import { call, timedOut } from '@/lib/call';
 
@@ -11,6 +12,25 @@ type Opt = { id: number; name: string };
 const toMin = (v: string) => { const m = /^(\d{1,2}):(\d{2})$/.exec(v); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
 const toHm = (m: number | null) => (m === null ? '' : `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
 const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+const ACCEPT = 'image/*,application/pdf';
+const MAX_FILES = 6;
+const MAX_BYTES = 4_000_000;
+/** 選んだファイルを確かめて、写真は縮める。だめなものは理由を返す */
+async function prepare(list: FileList | null, already: number): Promise<{ files: File[]; error: string | null }> {
+  const picked = Array.from(list ?? []);
+  if (!picked.length) return { files: [], error: null };
+  if (already + picked.length > MAX_FILES) return { files: [], error: `添付は1つの予定に${MAX_FILES}件までです` };
+  const out: File[] = [];
+  for (const f of picked) {
+    if (!(f.type.startsWith('image/') || f.type === 'application/pdf' || /\.pdf$/i.test(f.name))) return { files: [], error: `「${f.name}」は付けられません（写真・画像かPDFだけです）` };
+    const g = await shrinkImage(f);
+    if (!g) return { files: [], error: `「${f.name}」は画像として読めませんでした（iPhoneの写真なら「互換性優先」で撮るか、スクリーンショットにしてください）` };
+    if (g.size > MAX_BYTES) return { files: [], error: `「${f.name}」が大きすぎます（4MBまで。PDFはページを減らすか、小さく保存し直してください）` };
+    out.push(g);
+  }
+  return { files: out, error: null };
+}
+const formOf = (files: File[]) => { const fd = new FormData(); for (const f of files) fd.append('files', f, f.name); return fd; };
 
 export function TaskBoard(p: { storeId: number; date: string; today: string; items: TaskItem[]; people: Person[]; staff: Opt[]; leftovers: TaskItem[] }) {
   const [toast, node] = useToast();
@@ -40,7 +60,7 @@ export function TaskBoard(p: { storeId: number; date: string; today: string; ite
             {editing === t.id ? '閉じる' : '編集'}
           </button>
           {editing === t.id && (
-            <EditForm t={t} staff={p.staff} busy={pending}
+            <EditForm t={t} staff={p.staff} busy={pending} toast={toast} onAttach={(fs) => attach(t.id, fs)} onUnattach={unattach}
               onSave={(v) => run(() => updateTaskAction(t.id, { ...v, storeId: p.storeId }), () => setEditing(null))}
               onDelete={() => { if (window.confirm(`「${t.title}」を消しますか？`)) run(() => deleteTaskAction(t.id), () => setEditing(null)); }} />
           )}
@@ -48,8 +68,15 @@ export function TaskBoard(p: { storeId: number; date: string; today: string; ite
       ))}
     </ul>
   );
-  const add = (staffId: number | null, v: { title: string; kind: 'task' | 'note'; at: string }, done: () => void) =>
-    run(() => addTaskAction({ storeId: p.storeId, date: p.date, staffId, kind: v.kind, title: v.title, note: null, atMin: toMin(v.at) }), done);
+  const add = (staffId: number | null, v: NewTask, done: () => void) =>
+    run(async () => {
+      const r = await addTaskAction({ storeId: p.storeId, date: p.date, staffId, kind: v.kind, title: v.title, note: null, atMin: toMin(v.at) });
+      if (!r.ok || !v.files.length || !r.id) return r;
+      const f = await addTaskFilesAction(r.id, formOf(v.files));
+      return f.ok ? { ok: true as const, message: `追加しました（添付${v.files.length}件）` } : { ok: false as const, error: `予定は追加しましたが、添付できませんでした：${f.error}` };
+    }, done);
+  const attach = (taskId: number, files: File[]) => run(() => addTaskFilesAction(taskId, formOf(files)));
+  const unattach = (id: number, name: string) => { if (window.confirm(`添付「${name}」を外しますか？`)) run(() => deleteTaskFileAction(id)); };
 
   const onShift = new Set(p.people.map((x) => x.id));
   const others = p.staff.filter((s) => !onShift.has(s.id));
@@ -99,22 +126,50 @@ export function TaskBoard(p: { storeId: number; date: string; today: string; ite
 }
 
 /** 追加の1行：内容を入れると種類・時刻が出る。Enterでも追加 */
+type NewTask = { title: string; kind: 'task' | 'note'; at: string; files: File[] };
 function AddRow({ placeholder, onAdd, busy, extra }: {
   placeholder: string; busy: boolean; extra?: React.ReactNode;
-  onAdd: (v: { title: string; kind: 'task' | 'note'; at: string }, done: () => void) => void;
+  onAdd: (v: NewTask, done: () => void) => void;
 }) {
   const [title, setTitle] = useState('');
   const [kind, setKind] = useState<'task' | 'note'>('task');
   const [at, setAt] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
+  const [err, setErr] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
-  const submit = () => { if (title.trim()) onAdd({ title, kind, at }, () => { setTitle(''); setAt(''); setKind('task'); ref.current?.focus(); }); };
+  const fileRef = useRef<HTMLInputElement>(null);
+  const submit = () => { if (title.trim()) onAdd({ title, kind, at, files }, () => { setTitle(''); setAt(''); setKind('task'); setFiles([]); setErr(null); ref.current?.focus(); }); };
+  const pick = async (l: FileList | null) => {
+    setReading(true);
+    const r = await prepare(l, files.length);
+    setReading(false);
+    setErr(r.error);
+    if (!r.error) setFiles((x) => [...x, ...r.files]);
+    if (fileRef.current) fileRef.current.value = '';
+  };
   return (
     <form className="tk-add" onSubmit={(e) => { e.preventDefault(); submit(); }}>
       {extra}
       <div className="tk-add-line">
         <input ref={ref} className="in tk-add-t" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={placeholder} aria-label="追加する内容" maxLength={200} />
-        <button className="btn primary" type="submit" disabled={busy || !title.trim()}>追加</button>
+        <label className="btn ghost tk-clip" title="画像・PDFを付ける">
+          <span aria-hidden="true">📎</span><span className="sr">画像・PDFを付ける</span>
+          <input ref={fileRef} type="file" accept={ACCEPT} multiple hidden onChange={(e) => pick(e.target.files)} />
+        </label>
+        <button className="btn primary" type="submit" disabled={busy || reading || !title.trim()}>追加</button>
       </div>
+      {(files.length > 0 || reading || err) && (
+        <div className="tk-pend">
+          {files.map((f, i) => (
+            <span key={i} className="nchip">{f.type === 'application/pdf' ? '📄' : '🖼'} {f.name}
+              <button type="button" className="tk-file-x" onClick={() => setFiles((x) => x.filter((_, j) => j !== i))} aria-label={`${f.name}を外す`}>×</button></span>
+          ))}
+          {reading && <span className="sub">写真を縮めています…</span>}
+          {err && <span className="bad-t sub">{err}</span>}
+          {files.length > 0 && !title.trim() && <span className="sub">内容を入れて「追加」を押すと、一緒に付きます</span>}
+        </div>
+      )}
       {title.trim() && (
         <div className="tk-add-more">
           <select className="sel" value={kind} onChange={(e) => setKind(e.target.value as 'task' | 'note')} aria-label="種類">
@@ -127,7 +182,7 @@ function AddRow({ placeholder, onAdd, busy, extra }: {
   );
 }
 
-function OtherAdd({ staff, busy, onAdd }: { staff: Opt[]; busy: boolean; onAdd: (sid: number, v: { title: string; kind: 'task' | 'note'; at: string }, done: () => void) => void }) {
+function OtherAdd({ staff, busy, onAdd }: { staff: Opt[]; busy: boolean; onAdd: (sid: number, v: NewTask, done: () => void) => void }) {
   const [sid, setSid] = useState(0);
   if (!staff.length) return <p className="sub" style={{ margin: 0 }}>全員この日のシフトに入っています。</p>;
   return (
@@ -137,8 +192,9 @@ function OtherAdd({ staff, busy, onAdd }: { staff: Opt[]; busy: boolean; onAdd: 
   );
 }
 
-function EditForm({ t, staff, busy, onSave, onDelete }: {
+function EditForm({ t, staff, busy, onSave, onDelete, onAttach, onUnattach, toast }: {
   t: TaskItem; staff: Opt[]; busy: boolean; onDelete: () => void;
+  onAttach: (files: File[]) => void; onUnattach: (id: number, name: string) => void; toast: (m: string) => void;
   onSave: (v: { date: string; staffId: number | null; kind: 'task' | 'note'; title: string; note: string | null; atMin: number | null }) => void;
 }) {
   const [title, setTitle] = useState(t.title);
@@ -151,6 +207,20 @@ function EditForm({ t, staff, busy, onSave, onDelete }: {
     <div className="tk-form">
       <label className="field"><span>内容</span><input className="in" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} /></label>
       <label className="field"><span>メモ（くわしく）</span><textarea className="in" rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} /></label>
+      <div className="field">
+        <span>添付（画像・PDF。押すとすぐ付きます）</span>
+        <TaskFiles files={t.files ?? []} busy={busy} onRemove={(id) => onUnattach(id, t.files?.find((f) => f.id === id)?.name ?? '')} />
+        {(t.files?.length ?? 0) < MAX_FILES && (
+          <label className="btn ghost tk-clip-l">
+            📎 画像・PDFを付ける
+            <input type="file" accept={ACCEPT} multiple hidden disabled={busy} onChange={async (e) => {
+              const r = await prepare(e.target.files, t.files?.length ?? 0);
+              e.target.value = '';
+              if (r.error) toast(r.error); else if (r.files.length) onAttach(r.files);
+            }} />
+          </label>
+        )}
+      </div>
       <div className="tk-form-row">
         <label className="field"><span>担当</span><select className="sel" value={sid} onChange={(e) => setSid(Number(e.target.value))}>
           <option value={0}>全体</option>{staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>

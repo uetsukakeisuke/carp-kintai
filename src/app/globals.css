@@ -1230,3 +1230,22 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
 
 .cc .cslot { display: block; font-size: 10.5px; font-weight: 700; color: var(--accent); line-height: 1.3 }
 .nchip.cslot-open { border-color: var(--accent); color: var(--accent) }
+
+/* 予定表の添付（画像・PDF） */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap }
+.tk-add-line .tk-clip { padding: 0 12px; font-size: 18px; cursor: pointer; display: inline-flex; align-items: center }
+.tk-clip-l { justify-self: start; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; margin-top: 4px }
+.tk-pend { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px }
+.tk-pend .nchip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; overflow: hidden; text-overflow: ellipsis }
+.tk-files { display: grid; gap: 6px; margin-top: 6px }
+.tk-imgs { display: flex; flex-wrap: wrap; gap: 6px }
+.tk-img { position: relative }
+.tk-img > button:first-child { display: block; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface-2, #f3f4f6); cursor: zoom-in }
+.tk-img img { display: block; width: 96px; height: 96px; object-fit: cover }
+.tk-doc { display: inline-flex; align-items: center; gap: 6px; max-width: 100% }
+.tk-doc a { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); text-decoration: none; background: var(--surface); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100% }
+.tk-file-x { border: 0; background: none; color: var(--muted); font-size: 16px; min-width: 32px; min-height: 32px; cursor: pointer }
+.tk-img .tk-file-x { position: absolute; top: -10px; right: -10px; background: var(--surface); border: 1px solid var(--line); border-radius: 99px; min-width: 28px; min-height: 28px; font-size: 14px }
+.tk-light { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.88); display: grid; grid-template-rows: 1fr auto; padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)) }
+.tk-light img { width: 100%; height: 100%; object-fit: contain; min-height: 0 }
+.tk-light-bar { display: flex; gap: 8px; justify-content: center; padding-top: 10px }

@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState, useTransition } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { toggleTaskAction } from '@/app/actions';
 import { useToast } from './Toast';
@@ -9,7 +10,52 @@ import { call } from '@/lib/call';
 export type TaskItem = {
   id: number; staffId: number | null; kind: 'task' | 'note'; title: string; note: string | null; atMin: number | null;
   firstDate: string; date: string; doneAt: string | null; doneBy: string | null; staffName: string | null;
+  files?: { id: number; name: string; mime: string; size: number }[];
 };
+export const fileUrl = (id: number) => `/api/task-files/${id}`;
+const kb = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1000))}KB`);
+
+/** 添付（画像は小さく並べて、押すと大きく。PDFは名前を押すと開く） */
+export function TaskFiles({ files, onRemove, busy }: { files: NonNullable<TaskItem['files']>; onRemove?: (id: number) => void; busy?: boolean }) {
+  const [big, setBig] = useState<number | null>(null);
+  if (!files.length) return null;
+  const imgs = files.filter((f) => f.mime.startsWith('image/'));
+  const docs = files.filter((f) => !f.mime.startsWith('image/'));
+  const shown = imgs.find((f) => f.id === big);
+  return (
+    <div className="tk-files">
+      {imgs.length > 0 && (
+        <div className="tk-imgs">
+          {imgs.map((f) => (
+            <span key={f.id} className="tk-img">
+              <button type="button" onClick={() => setBig(f.id)} aria-label={`${f.name}を大きく見る`}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={fileUrl(f.id)} alt={f.name} loading="lazy" />
+              </button>
+              {onRemove && <button type="button" className="tk-file-x" disabled={busy} onClick={() => onRemove(f.id)} aria-label={`${f.name}を外す`}>×</button>}
+            </span>
+          ))}
+        </div>
+      )}
+      {docs.map((f) => (
+        <span key={f.id} className="tk-doc">
+          <a href={fileUrl(f.id)} target="_blank" rel="noopener"><span aria-hidden="true">📄</span> {f.name} <small className="sub">{kb(f.size)}</small></a>
+          {onRemove && <button type="button" className="tk-file-x" disabled={busy} onClick={() => onRemove(f.id)} aria-label={`${f.name}を外す`}>×</button>}
+        </span>
+      ))}
+      {shown && createPortal(
+        <div className="tk-light" role="dialog" aria-modal="true" aria-label={shown.name} onClick={() => setBig(null)}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={fileUrl(shown.id)} alt={shown.name} />
+          <div className="tk-light-bar" onClick={(e) => e.stopPropagation()}>
+            <a className="btn" href={fileUrl(shown.id)} target="_blank" rel="noopener">別の画面で開く</a>
+            <button type="button" className="btn primary" onClick={() => setBig(null)}>閉じる</button>
+          </div>
+        </div>, document.body,
+      )}
+    </div>
+  );
+}
 const hm = (m: number) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
 const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 const doneTime = (iso: string) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
@@ -33,6 +79,7 @@ export function TaskLine({ t, canCheck, onToggle, busy, children }: {
           {t.firstDate < t.date && <span className="tk-tag carry">{md(t.firstDate)}から</span>}
         </div>
         {t.note && <div className="tk-note">{t.note}</div>}
+        {!!t.files?.length && <TaskFiles files={t.files} />}
         {done && <div className="tk-done">済{t.doneBy ? ` ${t.doneBy}` : ''} {doneTime(t.doneAt!)}</div>}
       </div>
       {children}
