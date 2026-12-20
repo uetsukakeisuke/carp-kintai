@@ -2,7 +2,7 @@
 import { useEffect, useState, useTransition } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
-import { toggleTaskAction } from '@/app/actions';
+import { toggleTaskAction, taskProgressAction } from '@/app/actions';
 import { useToast } from './Toast';
 import { call } from '@/lib/call';
 
@@ -11,6 +11,7 @@ export type TaskItem = {
   id: number; staffId: number | null; kind: 'task' | 'note'; title: string; note: string | null; atMin: number | null;
   firstDate: string; date: string; doneAt: string | null; doneBy: string | null; staffName: string | null;
   files?: { id: number; name: string; mime: string; size: number }[];
+  progress?: string | null; progressBy?: string | null; progressAt?: string | null; // 「途中」と引き継ぎのメモ
 };
 export const fileUrl = (id: number) => `/api/task-files/${id}`;
 const kb = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1000))}KB`);
@@ -58,15 +59,21 @@ export function TaskFiles({ files, onRemove, busy }: { files: NonNullable<TaskIt
 }
 const hm = (m: number) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
 const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+const progTime = (iso: string) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
 const doneTime = (iso: string) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
 
 /** 1件の表示（チェック・時刻・内容・メモ・済の記録） */
-export function TaskLine({ t, canCheck, onToggle, busy, children }: {
-  t: TaskItem; canCheck: boolean; onToggle?: (done: boolean) => void; busy?: boolean; children?: React.ReactNode;
+export function TaskLine({ t, canCheck, onToggle, onProgress, busy, children }: {
+  t: TaskItem; canCheck: boolean; onToggle?: (done: boolean) => void; onProgress?: (note: string | null) => void; busy?: boolean; children?: React.ReactNode;
 }) {
   const done = !!t.doneAt;
+  const partial = !done && !!t.progress;
+  const [edit, setEdit] = useState(false);
+  const [memo, setMemo] = useState(t.progress ?? '');
+  useEffect(() => setMemo(t.progress ?? ''), [t.progress]);
+  const canPartial = canCheck && !!onProgress && t.kind === 'task' && !done;
   return (
-    <li className={`tk${done ? ' done' : ''}${t.kind === 'note' ? ' note' : ''}`}>
+    <li className={`tk${done ? ' done' : ''}${partial ? ' partial' : ''}${t.kind === 'note' ? ' note' : ''}`}>
       {t.kind === 'task'
         ? <input type="checkbox" className="tk-cb" checked={done} disabled={!canCheck || busy} onChange={(e) => onToggle?.(e.target.checked)}
             aria-label={`${t.title}を${done ? '未に戻す' : '済にする'}`} />
@@ -77,9 +84,30 @@ export function TaskLine({ t, canCheck, onToggle, busy, children }: {
           <span className="tk-text">{t.title}</span>
           {t.kind === 'note' && <span className="tk-tag">予定・連絡</span>}
           {t.firstDate < t.date && <span className="tk-tag carry">{md(t.firstDate)}から</span>}
+          {partial && <span className="tk-tag part">途中</span>}
         </div>
         {t.note && <div className="tk-note">{t.note}</div>}
         {!!t.files?.length && <TaskFiles files={t.files} />}
+        {t.progress && !edit && (
+          <div className={`tk-prog${done ? ' was' : ''}`}>
+            <b>{done ? '途中のメモ' : '途中'}</b>{t.progressBy || t.progressAt ? <small>（{[t.progressAt && progTime(t.progressAt), t.progressBy].filter(Boolean).join(' ')}）</small> : null}
+            <span>{t.progress}</span>
+          </div>
+        )}
+        {edit && (
+          <form className="tk-prog-f" onSubmit={(e) => { e.preventDefault(); if (memo.trim()) { onProgress!(memo); setEdit(false); } }}>
+            <textarea className="in" rows={2} autoFocus value={memo} onChange={(e) => setMemo(e.target.value)} maxLength={500}
+              placeholder="どこまでやったか・何が残っているか（例：梱包まで済み。書類が届いたら発送）" aria-label="途中のメモ" />
+            <div className="row">
+              <button type="submit" className="btn primary sm" disabled={busy || !memo.trim()}>途中にする</button>
+              {t.progress && <button type="button" className="btn ghost sm" disabled={busy} onClick={() => { onProgress!(null); setEdit(false); }}>途中をやめる</button>}
+              <button type="button" className="btn ghost sm" onClick={() => { setEdit(false); setMemo(t.progress ?? ''); }}>やめる</button>
+            </div>
+          </form>
+        )}
+        {canPartial && !edit && (
+          <button type="button" className="tk-part-btn" disabled={busy} onClick={() => setEdit(true)}>{t.progress ? '途中のメモを直す' : '途中（メモを残す）'}</button>
+        )}
         {done && <div className="tk-done">済{t.doneBy ? ` ${t.doneBy}` : ''} {doneTime(t.doneAt!)}</div>}
       </div>
       {children}
@@ -95,6 +123,16 @@ export function TaskList({ items, canCheck, empty, meId }: { items: TaskItem[]; 
   const [busy, setBusy] = useState<number | null>(null);
   const [toast, node] = useToast();
   const router = useRouter();
+  const progress = (t: TaskItem, note: string | null) => {
+    setBusy(t.id);
+    setList((l) => l.map((x) => (x.id === t.id ? { ...x, progress: note, progressBy: note ? 'あなた' : null, progressAt: note ? new Date().toISOString() : null, doneAt: note ? null : x.doneAt } : x)));
+    start(async () => {
+      const r = await call(() => taskProgressAction(t.id, note));
+      toast(r.ok ? r.message ?? '' : r.error);
+      if (!r.ok) { setList(items); router.refresh(); }
+      setBusy(null);
+    });
+  };
   const toggle = (t: TaskItem, done: boolean) => {
     setBusy(t.id);
     setList((l) => l.map((x) => (x.id === t.id ? { ...x, doneAt: done ? new Date().toISOString() : null, doneBy: done ? 'あなた' : null } : x)));
@@ -112,8 +150,8 @@ export function TaskList({ items, canCheck, empty, meId }: { items: TaskItem[]; 
   const names = [...new Set(others.map(who))];
   return (
     <>
-      {all.length > 0 && <><div className="tk-h">全体</div><ul className="tks">{all.map((t) => <TaskLine key={t.id} t={t} canCheck={canCheck} busy={pending && busy === t.id} onToggle={(d) => toggle(t, d)} />)}</ul></>}
-      {mine.length > 0 && <><div className="tk-h">あなたの作業</div><ul className="tks">{mine.map((t) => <TaskLine key={t.id} t={t} canCheck={canCheck} busy={pending && busy === t.id} onToggle={(d) => toggle(t, d)} />)}</ul></>}
+      {all.length > 0 && <><div className="tk-h">全体</div><ul className="tks">{all.map((t) => <TaskLine key={t.id} t={t} canCheck={canCheck} busy={pending && busy === t.id} onToggle={(d) => toggle(t, d)} onProgress={(n) => progress(t, n)} />)}</ul></>}
+      {mine.length > 0 && <><div className="tk-h">あなたの作業</div><ul className="tks">{mine.map((t) => <TaskLine key={t.id} t={t} canCheck={canCheck} busy={pending && busy === t.id} onToggle={(d) => toggle(t, d)} onProgress={(n) => progress(t, n)} />)}</ul></>}
       {names.map((n) => (
         <div key={n}><div className="tk-h">{n}さんの作業</div><ul className="tks">{others.filter((t) => who(t) === n).map((t) => <TaskLine key={t.id} t={t} canCheck={false} />)}</ul></div>
       ))}

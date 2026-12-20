@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { addTaskAction, updateTaskAction, deleteTaskAction, moveTasksAction, toggleTaskAction, addTaskFilesAction, deleteTaskFileAction } from '@/app/actions';
+import { addTaskAction, updateTaskAction, deleteTaskAction, moveTasksAction, toggleTaskAction, taskProgressAction, addTaskFilesAction, deleteTaskFileAction } from '@/app/actions';
 import { shrinkImage } from '@/lib/shrink-image';
 import { TaskLine, TaskFiles, type TaskItem } from '@/components/TaskList';
 import { useToast } from '@/components/Toast';
@@ -83,7 +83,7 @@ export function TaskBoard(p: { storeId: number; date: string; today: string; ite
   const lines = (ts: TaskItem[]) => ts.length > 0 && (
     <ul className="tks">
       {ts.map((t) => (
-        <TaskLine key={t.id} t={t} canCheck onToggle={(d) => toggle(t, d)}>
+        <TaskLine key={t.id} t={t} canCheck onToggle={(d) => toggle(t, d)} onProgress={(n) => run(() => taskProgressAction(t.id, n))}>
           <button type="button" className="btn ghost tk-edit" onClick={() => setEditing(editing === t.id ? null : t.id)} aria-expanded={editing === t.id}>
             {editing === t.id ? '閉じる' : '編集'}
           </button>
@@ -111,7 +111,7 @@ export function TaskBoard(p: { storeId: number; date: string; today: string; ite
   const open = p.leftovers;
 
   return (
-    <>
+    <div className="tk-board">
       {open.length > 0 && p.date >= p.today && (
         <section className="card tk-left">
           <div className="item-h"><b>終わっていない作業</b><span className="sub">（前の日まで・14日分）</span>
@@ -119,7 +119,7 @@ export function TaskBoard(p: { storeId: number; date: string; today: string; ite
           </div>
           <ul className="tks">
             {open.map((t) => (
-              <TaskLine key={t.id} t={t} canCheck onToggle={(d) => toggle(t, d)}>
+              <TaskLine key={t.id} t={t} canCheck onToggle={(d) => toggle(t, d)} onProgress={(n) => run(() => taskProgressAction(t.id, n))}>
                 <span className="tk-who">{md(t.date)}・{t.staffName ?? '全体'}</span>
                 <button type="button" className="btn ghost tk-edit" disabled={pending} onClick={() => run(() => moveTasksAction([t.id], p.date))}>{md(p.date)}に回す</button>
               </TaskLine>
@@ -150,7 +150,7 @@ export function TaskBoard(p: { storeId: number; date: string; today: string; ite
         <OtherAdd staff={others} busy={pending} onAdd={(sid, v, done) => add(sid, v, done)} />
       </section>
       {node}
-    </>
+    </div>
   );
 }
 

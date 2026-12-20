@@ -18,7 +18,7 @@ import { createApiKey, revokeApiKey, isScope } from '@/lib/apikeys';
 import { autoDraft, undoAutoDraft, saveForecastParams } from '@/lib/forecast-data';
 import { readParams, type Window as DraftWindow, type DraftDay } from '@/lib/forecast';
 import { addFiles, deleteFile, MAX_FILES } from '@/lib/task-files';
-import { addTask, cleanTask, deleteTask, isDate as isDay, moveTasks, setTaskDone, updateTask, type TaskInput } from '@/lib/tasks';
+import { addTask, cleanTask, deleteTask, isDate as isDay, moveTasks, setTaskDone, setTaskProgress, updateTask, type TaskInput } from '@/lib/tasks';
 import { hopeNoticeReady } from '@/lib/hope-notice';
 import { queueTestMail, notifyLater, notifyKeys, notifyReady, saveSubscription, deleteSubscription, sendNow, newWebhookSecret, NEED_NOTIFY_SQL } from '@/lib/notify';
 import { createSlots, updateSlot, deleteSlots, moveMyShift, slotsReady, markNoticesSeen, NEED_SLOTS_SQL } from '@/lib/slots';
@@ -618,6 +618,13 @@ export async function moveTasksAction(ids: number[], to: string): Promise<Result
   const n = await moveTasks(u.id, list, to);
   taskPaths();
   return { ok: true, message: `${n}件を${Number(to.slice(5, 7))}/${Number(to.slice(8, 10))}に回しました` };
+}
+export async function taskProgressAction(id: number, note: string | null): Promise<Result> {
+  const u = await requireUser();
+  const e = await setTaskProgress(u, Number(id), typeof note === 'string' ? note : null);
+  if (e) return { ok: false, error: e };
+  taskPaths();
+  return { ok: true, message: note?.trim() ? '「途中」にしました。メモは次の人にも見えます' : '「途中」をやめました' };
 }
 export async function toggleTaskAction(id: number, done: boolean): Promise<Result> {
   const u = await requireUser();
