@@ -10,7 +10,7 @@ import { recordPunch, resolveWorkDay, decideCorrections, requestCorrections, ups
 import { minWageAt, wageAt, canPunch, type PunchKind } from '@/lib/calc';
 import { cleanParts, type Part } from '@/lib/shift-parts';
 import { previewImport, applyImport, MAX_FILE as MAX_IMPORT_FILE, type ImportPreview } from '@/lib/shift-import-data';
-import { daysInMonth, ymd, jstParts, dateLabel } from '@/lib/time';
+import { daysInMonth, ymd, jstParts, dateLabel, hm } from '@/lib/time';
 import { importPayslipFiles, assignPayslips, rotateImportSecret, setSlipPin, unlockSlips, lockSlips, resetSlipPin } from '@/lib/payslips';
 import { rotateLedgerSecret, setLedgerSheet, sheetIdOf } from '@/lib/ledger';
 import { newCalToken, dropCalToken } from '@/lib/calendar';
@@ -170,14 +170,26 @@ export async function saveShiftAction(storeId: number, staffId: number, date: st
   // 時間帯つきのシフト（スマレジから取り込んだもの）は、時間帯が開始〜終了とぴったり合うときだけそのまま残す
   const ps = cleanParts(parts ?? null);
   const keep = ps && ps !== 'bad' && ps[0][0] === start && ps[ps.length - 1][1] === end ? ps : null;
-  await upsertShift(u.id, { storeId, staffId, date, start, end, parts: keep });
-  return { ok: true };
+  const r = await upsertShift(u.id, { storeId, staffId, date, start, end, parts: keep });
+  if (r.live) shiftLive(staffId, date, `${hm(start)}〜${hm(end)}`);
+  return { ok: true, message: r.live ? '公開中のシフトに反映しました（本人に通知）' : undefined };
+}
+/** 公開中のシフトを店長が直したとき：画面を新しくして、本人に知らせる（今日以降の分だけ） */
+function shiftLive(staffId: number, date: string, what: string | null) {
+  for (const path of ['/me/shifts', '/me/calendar', '/me/punch', '/manage/tasks', '/manage/slots']) revalidatePath(path);
+  if (date < jstParts().date) return;
+  notifyLater({
+    kind: 'shift_change', title: what ? 'シフトが変わりました' : 'シフトがなくなりました',
+    body: `${dateLabel(date)} ${what ?? 'のシフトを店長が外しました'}${what ? '（店長が変更）' : ''}`,
+    url: `/me/shifts?ym=${date.slice(0, 7)}&d=${date}`, to: { staffIds: [Number(staffId)] }, data: { date },
+  });
 }
 export async function deleteShiftAction(storeId: number, staffId: number, date: string): Promise<Result> {
   const u = await requireManager();
   if (!isDate(date)) return { ok: false, error: '日付が正しくありません' };
-  await upsertShift(u.id, { storeId, staffId, date, delete: true });
-  return { ok: true };
+  const r = await upsertShift(u.id, { storeId, staffId, date, delete: true });
+  if (r.live) shiftLive(staffId, date, null);
+  return { ok: true, message: r.live ? '公開中のシフトから外しました（本人に通知）' : undefined };
 }
 export async function publishAction(storeId: number, year: number, month: number): Promise<Result> {
   const u = await requireManager();

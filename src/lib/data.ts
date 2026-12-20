@@ -200,9 +200,28 @@ export async function ensurePeriod(storeId: number, year: number, month: number)
   return p;
 }
 
-export async function upsertShift(actorId: number, c: { storeId: number; staffId: number; date: string; start: number; end: number; parts?: Part[] | null } | { storeId: number; staffId: number; date: string; delete: true }) {
+/**
+ * シフトを1マス直す。その月をもう公開しているときは、公開中のシフトにもすぐ反映する（「変更を公開」を押さなくてよい）。
+ * 戻り値 live：公開中のシフトに反映したか（本人に知らせる）
+ */
+export async function upsertShift(actorId: number, c: { storeId: number; staffId: number; date: string; start: number; end: number; parts?: Part[] | null } | { storeId: number; staffId: number; date: string; delete: true }): Promise<{ live: boolean }> {
   const [y, m] = c.date.split('-').map(Number);
   const p = await ensurePeriod(c.storeId, y, m);
+  if (p.status !== 'draft') {
+    const withP = await partsReady();
+    await sql.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(${LOCK.month}, ${monthKey(c.storeId, y, m)})`;
+      for (const t of ['shifts', 'published_shifts'] as const) {
+        await tx`delete from ${tx(t)} where staff_id = ${c.staffId} and work_date = ${c.date}`;
+        if ('delete' in c) continue;
+        const parts = c.parts && c.parts.length ? JSON.stringify(c.parts) : null;
+        if (withP) await tx`insert into ${tx(t)} (staff_id, work_date, store_id, start_min, end_min, parts) values (${c.staffId}, ${c.date}, ${c.storeId}, ${c.start}, ${c.end}, (${parts}::text)::jsonb)`;
+        else await tx`insert into ${tx(t)} (staff_id, work_date, store_id, start_min, end_min) values (${c.staffId}, ${c.date}, ${c.storeId}, ${c.start}, ${c.end})`;
+      }
+    });
+    await audit(actorId, 'shift_edit_live', c);
+    return { live: true };
+  }
   if ('delete' in c) await sql`delete from shifts where staff_id = ${c.staffId} and work_date = ${c.date}`;
   else if (await partsReady()) {
     // 時間帯（スマレジの時間どおり）を残すのは、時間帯をそのまま渡されたときだけ。時間を変えたらアプリの決まり（休憩を自動で引く）
@@ -211,8 +230,8 @@ export async function upsertShift(actorId: number, c: { storeId: number; staffId
       on conflict (staff_id, work_date) do update set store_id = excluded.store_id, start_min = excluded.start_min, end_min = excluded.end_min, parts = excluded.parts, updated_at = now()`;
   } else await sql`insert into shifts (staff_id, work_date, store_id, start_min, end_min) values (${c.staffId}, ${c.date}, ${c.storeId}, ${c.start}, ${c.end})
       on conflict (staff_id, work_date) do update set store_id = excluded.store_id, start_min = excluded.start_min, end_min = excluded.end_min, updated_at = now()`;
-  if (p.status === 'published') await sql`update shift_periods set status = 'changed' where id = ${p.id}`;
   await audit(actorId, 'shift_edit', c);
+  return { live: false };
 }
 
 export async function publishMonth(actorId: number, storeId: number, year: number, month: number) {

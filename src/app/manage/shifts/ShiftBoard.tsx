@@ -142,10 +142,11 @@ export function ShiftBoard(p: {
     const parts = keepParts(ed) ? ed.parts! : null;
     const k = `${staffId}|${key(d)}`, before = shifts[k];
     setShifts((x) => { const n = { ...x }; if (del) delete n[k]; else n[k] = { s, e, parts }; return n; });
-    if (status === 'published') setStatus('changed');
+    // 公開済みの月は、1マスの変更はそのまま公開中のシフトに入る（「変更を公開」は要らない）
     setEd(null);
     start(async () => {
       const r = await call(() => (del ? deleteShiftAction(p.store.id, staffId, key(d)) : saveShiftAction(p.store.id, staffId, key(d), s, e, parts)));
+      if (r.ok && r.message) toast(r.message);
       if (!r.ok) { toast(r.error); setShifts((x) => { const n = { ...x }; if (before) n[k] = before; else delete n[k]; return n; }); }
     });
   };
