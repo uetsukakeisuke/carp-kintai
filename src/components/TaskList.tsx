@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { toggleTaskAction, taskProgressAction } from '@/app/actions';
 import { useToast } from './Toast';
 import { call } from '@/lib/call';
+import { Linkify } from './Linkify';
 
 // 予定表の1件（画面に渡す形）
 export type TaskItem = {
@@ -81,17 +82,17 @@ export function TaskLine({ t, canCheck, onToggle, onProgress, busy, children }: 
       <div className="tk-body">
         <div className="tk-title">
           {t.atMin !== null && <span className="tk-at num">{hm(t.atMin)}</span>}
-          <span className="tk-text">{t.title}</span>
+          <span className="tk-text"><Linkify text={t.title} /></span>
           {t.kind === 'note' && <span className="tk-tag">予定・連絡</span>}
           {t.firstDate < t.date && <span className="tk-tag carry">{md(t.firstDate)}から</span>}
           {partial && <span className="tk-tag part">途中</span>}
         </div>
-        {t.note && <div className="tk-note">{t.note}</div>}
+        {t.note && <div className="tk-note"><Linkify text={t.note} /></div>}
         {!!t.files?.length && <TaskFiles files={t.files} />}
         {t.progress && !edit && (
           <div className={`tk-prog${done ? ' was' : ''}`}>
             <b>{done ? '途中のメモ' : '途中'}</b>{t.progressBy || t.progressAt ? <small>（{[t.progressAt && progTime(t.progressAt), t.progressBy].filter(Boolean).join(' ')}）</small> : null}
-            <span>{t.progress}</span>
+            <span><Linkify text={t.progress} /></span>
           </div>
         )}
         {edit && (
