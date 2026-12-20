@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 export type Cell = {
   in: number | null; out: number | null; work: number; brk: number; state: string;
   plan: [number, number] | null; fixed?: boolean; auto?: boolean; req?: boolean; face?: boolean;
+  issues?: string[]; // 自動チェックで見つかったもの（level:code:text）
 };
 export type GridDay = { d: string; n: number; wd: number; holiday: string | null; today: boolean; events: string[] };
 export type GridRow = { id: number; name: string; cells: Record<string, Cell>; home: boolean; active: boolean };
@@ -140,9 +141,12 @@ export function MonthGrid({ ym, stores, storeId, days, rows, today }: {
                       c.plan ? `シフト ${hm(c.plan[0])}〜${hm(c.plan[1])}` : 'シフトなし',
                       c.in !== null ? `打刻 ${hm(c.in)}〜${c.out !== null ? hm(c.out) : '（退勤なし）'}　実働 ${hh(c.work)}h　休憩 ${c.brk}分` : null,
                       c.fixed ? '修正した打刻あり' : null, c.auto ? '自動退勤' : null, c.req ? '修正の申請あり（未承認）' : null, c.face ? '顔の確認が必要' : null,
+                      ...(c.issues ?? []).map((x) => `⚠ ${x.split(':').slice(2).join(':')}`),
                     ].filter(Boolean).join('\n');
+                    const bad = c.issues?.some((x) => x.startsWith('bad:'));
+                    const o8 = c.issues?.some((x) => x.includes(':over8:'));
                     return (
-                      <td key={d.d} className={`amg-c k-${k}${off ? ' off' : ''}${d.today ? ' today' : ''}${c.fixed || c.auto ? ' fixed' : ''}`} title={title}>
+                      <td key={d.d} className={`amg-c k-${k}${off ? ' off' : ''}${d.today ? ' today' : ''}${c.fixed || c.auto ? ' fixed' : ''}${bad ? ' iss-bad' : ''}`} title={title}>
                         <Link href={`/manage/attendance?store=${storeId}&d=${d.d}`} scroll={false} className="amg-in">
                           {mode === 'plan' ? (
                             c.plan ? <><span>{hm(c.plan[0])}</span><span>{hm(c.plan[1])}</span></> : <span className="sub">—</span>
@@ -153,6 +157,7 @@ export function MonthGrid({ ym, stores, storeId, days, rows, today }: {
                         </Link>
                         {c.req && <span className="amg-req" aria-label="修正の申請あり">💬</span>}
                         {c.face && <span className="amg-face" aria-label="顔の確認が必要">!</span>}
+                        {o8 && <span className="amg-o8" aria-label="8時間超">8h超</span>}
                       </td>
                     );
                   })}
@@ -173,7 +178,7 @@ export function MonthGrid({ ym, stores, storeId, days, rows, today }: {
       </div>
       <p className="sub amg-legend">
         <span className="lg fixed">修正・自動退勤あり</span><span className="lg missing">退勤なし</span><span className="lg absent">シフトあり・打刻なし</span>
-        <span className="lg warn">遅刻・早退（シフトと比べて）</span><span>💬 修正の申請あり</span>
+        <span className="lg warn">遅刻・早退（シフトと比べて）</span><span className="lg o8">8時間超（12/17〜）</span><span className="lg issb">自動チェックで要対応</span><span>💬 修正の申請あり</span>
         <span>「計」の「8日/11」は、勤務した日数／シフトの日数。</span>
         　マスや日付を押すと、その日の画面（打刻の直し・申請の承認）に移ります。
       </p>

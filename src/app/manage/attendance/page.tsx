@@ -10,6 +10,9 @@ import { decideCorrectionAction } from '@/app/actions';
 import { EditPunchesButton, AddAttendance } from './PunchEditor';
 import { partsText, isSplit } from '@/lib/shift-parts';
 import { AttendanceTabs } from './AttendanceTabs';
+import { Findings } from './Findings';
+import { anomaliesFor } from '@/lib/anomaly-data';
+import { OVER8_FROM } from '@/lib/anomaly';
 
 export default async function AttendancePage({ searchParams }: { searchParams: Promise<{ d?: string; store?: string }> }) {
   await requireManager(); // ページでも必ず確かめる（画面の枠の確認と並行して描かれるため）
@@ -20,10 +23,11 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   const d = /^\d{4}-\d{2}-\d{2}$/.test(sp.d ?? '') ? sp.d! : now.date;
   const from = addDays(d, -13 + Math.min(0, 0));
   const staff = await listStaff({ storeId: store?.id });
-  const [nowBoard, punches, shifts, pending, rates, weekPunches] = await Promise.all([
+  const [nowBoard, punches, shifts, pending, rates, weekPunches, found] = await Promise.all([
     whoIsWorking(),
     punchesBetween(d, d), publishedShifts(d, d, { storeId: store?.id }), listCorrections({ status: 'pending' }), ratesFor(staff.map((s) => s.id)),
     punchesBetween(addDays(now.date, -13), now.date),
+    anomaliesFor(store?.id ?? null, addDays(now.date, -13), now.date),
   ]);
   const rows = staff.map((s) => {
     const ps = punches.filter((p) => p.staff_id === s.id);
@@ -40,6 +44,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
     else if (sh && sum.lastOut !== null && sum.lastOut < sh.end_min - 5) flags.push(['early', `早退 ${sh.end_min - sum.lastOut}分`]);
     if (sh && sum.lastOut !== null && sum.lastOut > sh.end_min + 14) flags.push(['ot', `残業 ${sum.lastOut - sh.end_min}分`]);
     if (sum.segments.length > 1) flags.push(['re', `${sum.segments.length}回に分けて勤務`]);
+    if (d >= OVER8_FROM && sum.workMin > 480) flags.push(['ot', `8時間超（${(sum.workMin / 60).toFixed(1)}h）`]);
     if (ps.some((p) => p.face === 'mismatch' || p.face === 'skipped' || p.face === 'reregistered')) flags.push(['late', '顔 要確認']);
     return { s, ps, sh, sum, cost, plan, flags };
   }).filter((r) => r.ps.length || r.sh);
@@ -71,6 +76,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   return (
     <>
       <AttendanceTabs active="day" store={store?.id} />
+      <Findings items={found.filter((f) => f.level !== 'info' || f.date === d)} storeId={store?.id} title="直近2週間の勤怠の自動チェック" />
       {groups.length > 0 && (
         <>
           <h2 className="sec" style={{ marginTop: 0 }}>打刻修正の申請（{groups.length}件）</h2>

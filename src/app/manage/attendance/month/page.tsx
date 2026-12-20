@@ -5,6 +5,8 @@ import { jstParts, daysInMonth, ymd, weekday } from '@/lib/time';
 import { tasksOfStore } from '@/lib/tasks';
 import { holidayName } from '@/lib/holidays';
 import { AttendanceTabs } from '../AttendanceTabs';
+import { Findings } from '../Findings';
+import { anomaliesFor } from '@/lib/anomaly-data';
 import { MonthGrid, type Cell, type GridDay, type GridRow } from './MonthGrid';
 
 // 勤怠実績の月の一覧（スタッフ × 日）。出退勤・勤務時間・シフトを切り替えて見る
@@ -17,9 +19,10 @@ export default async function AttendanceMonthPage({ searchParams }: { searchPara
   const from = ymd(y, m, 1), to = ymd(y, m, daysInMonth(y, m));
   const stores = await listStores();
   const store = stores.find((s) => s.id === Number(sp.store)) ?? stores[0];
-  const [staffAll, punches, shifts, pending, tasks] = await Promise.all([
+  const [staffAll, punches, shifts, pending, tasks, found] = await Promise.all([
     listStaff({ includeInactive: true }), punchesBetween(from, to), publishedShifts(from, to, { storeId: store?.id }),
     listCorrections({ status: 'pending' }), store ? tasksOfStore(store.id, from, to) : Promise.resolve([]),
+    anomaliesFor(store?.id ?? null, from, to),
   ]);
   // この店のスタッフ＋この店で打刻した人（ほかの店の人の応援も入れる）
   const inStore = (p: { store_id: number | null; staff_id: number }) => p.store_id === store?.id || (p.store_id === null && staffAll.find((s) => s.id === p.staff_id)?.store_id === store?.id);
@@ -48,6 +51,7 @@ export default async function AttendanceMonthPage({ searchParams }: { searchPara
         auto: dp.some((p) => p.via === 'auto') || undefined,
         req: pending.some((q) => q.staff_id === s.id && q.work_date === day.d) || undefined,
         face: dp.some((p) => p.face === 'mismatch' || p.face === 'skipped' || p.face === 'reregistered') || undefined,
+        issues: found.filter((f) => f.staffId === s.id && f.date === day.d && f.level !== 'info').map((f) => `${f.level}:${f.code}:${f.text}`),
       };
     }
     return { id: s.id, name: s.name, cells, home: s.store_id === store?.id, active: s.active };
@@ -56,6 +60,7 @@ export default async function AttendanceMonthPage({ searchParams }: { searchPara
   return (
     <>
       <AttendanceTabs active="month" store={store?.id} />
+      <Findings items={found} storeId={store?.id} title={`${m}月の勤怠の自動チェック`} />
       <MonthGrid ym={ym} stores={stores.map((s) => ({ id: s.id, name: s.name }))} storeId={store?.id ?? 0} days={days} rows={rows} today={now.date} />
     </>
   );

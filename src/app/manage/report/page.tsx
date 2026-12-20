@@ -3,13 +3,15 @@ import { headers } from 'next/headers';
 import { requireManager } from '@/lib/auth';
 import { reportData } from '@/lib/report';
 import { reportGross } from '@/lib/calc';
-import { jstParts, yen, dateLabel } from '@/lib/time';
+import { jstParts, yen, dateLabel, daysInMonth } from '@/lib/time';
 import { sql } from '@/lib/db';
 import { expenseTotals, formNames, travelHasContent, travelTotals } from '@/lib/expenses';
 import { expenseSecret, formSync, monthData, type FormResult } from '@/lib/expenses-data';
 import { gasFormsScript } from '@/lib/gas-forms';
 import { ScriptBox } from '../payslips/PayslipAdmin';
 import { RotateExpenseSecret } from '../expenses/ExpenseAdmin';
+import { anomaliesFor } from '@/lib/anomaly-data';
+import { Findings } from '../attendance/Findings';
 
 const dt = (d: Date) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(d);
 const STATUS: Record<FormResult['status'], string> = {
@@ -24,12 +26,16 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
   const now = jstParts().date;
   const ym = /^\d{4}-\d{2}$/.test(sp.ym ?? '') ? sp.ym! : now.slice(0, 7);
   const [y, m] = ym.split('-').map(Number);
-  const [{ rows, warnings, header }, [{ report_email }], exp, sync] = await Promise.all([
+  const [{ rows, warnings, header }, [{ report_email }], exp, sync, found] = await Promise.all([
     reportData(y, m),
     sql<{ report_email: string }[]>`select report_email from settings where id = 1`,
     admin ? monthData(ym).catch(() => null) : Promise.resolve(null),
     admin ? formSync().catch(() => null) : Promise.resolve(null),
+    anomaliesFor(null, `${ym}-01`, `${ym}-${String(daysInMonth(y, m)).padStart(2, '0')}`),
   ]);
+  // 給与計算の前に見るもの：8時間超と、直す必要のあるもの・確認するもの（参考は除く）
+  const over8 = found.filter((f) => f.code === 'over8');
+  const check = found.filter((f) => f.level !== 'info');
   const shift = (k: string, n: number) => { const [yy, mm] = k.split('-').map(Number); const t = yy * 12 + (mm - 1) + n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
   const cur = now.slice(0, 7);
   // 打刻がある月（＝報告を出せる月）の一覧。新しい順。
@@ -58,6 +64,11 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
         </div>
       </div>
 
+      {over8.length > 0 && (
+        <div className="banner warn"><span><b>8時間を超えて勤務した日が{over8.length}件あります（12/17〜）。</b>　給与計算の前に確認してください（8時間を超えた分は残業時間に入っています）：
+          {over8.slice(0, 10).map((f, i) => <span key={i}>{i ? '、' : ''}<Link href={`/manage/attendance?d=${f.date}`}>{f.name} {dateLabel(f.date)}（{f.text.replace(/^実働 /, '').replace(/（.*$/, '')}）</Link></span>)}{over8.length > 10 ? ` ほか${over8.length - 10}件` : ''}</span></div>
+      )}
+      <Findings items={check} title={`給与計算の前に確認（${m}月の勤怠の自動チェック）`} open={check.some((f) => f.level === 'bad')} />
       <section className="card rp-main">
         <div className="rp-head">
           <div className="rp-file">
