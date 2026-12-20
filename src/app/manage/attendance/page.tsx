@@ -9,6 +9,7 @@ import { ActionButton } from '@/components/ActionButton';
 import { decideCorrectionAction } from '@/app/actions';
 import { EditPunchesButton, AddAttendance } from './PunchEditor';
 import { partsText, isSplit } from '@/lib/shift-parts';
+import { AttendanceTabs } from './AttendanceTabs';
 
 export default async function AttendancePage({ searchParams }: { searchParams: Promise<{ d?: string; store?: string }> }) {
   await requireManager(); // ページでも必ず確かめる（画面の枠の確認と並行して描かれるため）
@@ -69,6 +70,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
 
   return (
     <>
+      <AttendanceTabs active="day" store={store?.id} />
       {groups.length > 0 && (
         <>
           <h2 className="sec" style={{ marginTop: 0 }}>打刻修正の申請（{groups.length}件）</h2>

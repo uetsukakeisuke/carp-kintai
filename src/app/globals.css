@@ -1257,3 +1257,70 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
 .tk-drop:focus { outline: none; border-color: var(--accent); color: var(--accent) }
 .tk-drop.over { border-color: var(--accent); background: var(--accent-soft); color: var(--accent) }
 .tk-hint { margin: 0 0 8px }
+
+/* 勤怠実績：月の一覧 */
+.att-tabs { margin-bottom: 12px }
+.att-tabs a { display: inline-flex; align-items: center; min-height: 38px; padding: 0 16px; border-radius: 8px; font-size: 14px; font-weight: 700; color: var(--muted); text-decoration: none }
+.att-tabs a.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12) }
+.amg-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; margin-bottom: 10px }
+.amg-nav { gap: 6px; align-items: center } .amg-ym { font-size: 20px; min-width: 112px; text-align: center }
+.amg-store { width: auto; min-width: 140px }
+.amg-tools { gap: 8px; align-items: center }
+.amg-tools .seg button { min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: 13px; font-weight: 700; color: var(--muted); cursor: pointer; white-space: nowrap }
+.amg-tools .seg button.on { background: var(--accent); color: #fff }
+.amg-wrap { overflow: auto; max-height: calc(100vh - 210px); border: 1px solid var(--line); border-radius: 10px; background: var(--surface) }
+.amg-tbl { border-collapse: separate; border-spacing: 0; font-size: 12px; min-width: 100% }
+.amg-tbl th, .amg-tbl td { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 0 }
+.amg-tbl thead th { position: sticky; top: 0; z-index: 2; background: var(--surface-2, #f5f6f8) }
+.amg-tbl thead tr:nth-child(2) th { top: 38px }
+.amg-tbl tfoot td, .amg-tbl tfoot th { position: sticky; bottom: 0; z-index: 2; background: var(--surface-2, #f5f6f8) }
+.amg-name { position: sticky; left: 0; z-index: 1; background: var(--surface); min-width: 108px; max-width: 132px; padding: 6px 8px !important; text-align: left; font-weight: 600; font-size: 13px }
+.amg-name small { display: block; font-weight: 400 }
+.amg-tbl thead .amg-name, .amg-tbl tfoot .amg-name { z-index: 3; background: var(--surface-2, #f5f6f8) }
+.amg-corner { vertical-align: bottom } .amg-corner .btn { margin-top: 4px; min-height: 28px; font-size: 11.5px; padding: 0 8px }
+.amg-dh { min-width: 44px; height: 38px; text-align: center }
+.amg-dh a { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 38px; color: var(--ink); text-decoration: none; line-height: 1.1 }
+.amg-dh small { font-size: 10px; color: var(--muted) }
+.amg-dh.sun a, .amg-dh.sun small { color: #d33 } .amg-dh.sat a, .amg-dh.sat small { color: #2563eb }
+.amg-dh.today { box-shadow: inset 0 -3px 0 var(--accent) }
+.amg-ev { height: 44px; vertical-align: top; padding: 2px !important; font-weight: 400 }
+.amg-ev.off, .amg-c.off { background: #f1f2f4 }
+.amg-evt, .amg-hol { display: block; margin-bottom: 2px; padding: 1px 3px; border-radius: 3px; font-size: 9.5px; line-height: 1.25; max-width: 56px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.amg-evt { background: #e5f4e3; border-top: 2px solid #4caf50; color: #2d5a2b }
+.amg-hol { color: #d33 }
+.amg-more { font-size: 9.5px; color: var(--muted) }
+.amg-c { position: relative; height: 46px; text-align: center; vertical-align: middle }
+.amg-c.today { box-shadow: inset 2px 0 0 var(--accent), inset -2px 0 0 var(--accent) }
+.amg-in { display: flex; flex-direction: column; justify-content: center; align-items: center; height: 46px; color: var(--ink); text-decoration: none; font-variant-numeric: tabular-nums; line-height: 1.25 }
+.amg-in small { font-size: 9.5px; color: var(--muted) }
+.amg-c:hover { outline: 2px solid var(--accent); outline-offset: -2px }
+.amg-c.fixed { background: linear-gradient(135deg, #fff59d 0 14px, transparent 14px), #fffde7 }
+.amg-c.k-missing { background: #fdecec } .amg-c.k-absent { background: #fbe1d6 } .amg-c.k-live { background: #e8f1ff }
+.amg-pl { color: var(--muted); font-style: italic }
+.amg-abs { color: #c2410c; font-weight: 700; font-size: 11px }
+.amg-warn { color: #d97706; font-weight: 700 } .amg-bad { color: var(--bad); font-weight: 700; font-size: 10.5px }
+.amg-req { position: absolute; top: 1px; right: 1px; font-size: 10px; line-height: 1 }
+.amg-face { position: absolute; bottom: 1px; right: 3px; font-size: 10px; font-weight: 800; color: var(--bad) }
+.amg-tot { position: sticky; right: 0; z-index: 1; background: var(--surface); min-width: 74px; text-align: right; padding: 4px 8px !important }
+.amg-tot b, .amg-tot small { display: block } .amg-tot small { font-size: 10px; color: var(--muted) }
+.amg-tbl thead .amg-tot { z-index: 3 }
+.amg-sum b, .amg-sum small { display: block } .amg-sum small { font-size: 9.5px; color: var(--muted) }
+.amg-legend { margin-top: 8px; line-height: 2 }
+.amg-legend .lg { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px }
+.amg-legend .lg::before { content: ''; width: 14px; height: 14px; border: 1px solid var(--line); border-radius: 3px }
+.amg-legend .lg.fixed::before { background: #fff59d } .amg-legend .lg.missing::before { background: #fdecec }
+.amg-legend .lg.absent::before { background: #fbe1d6 } .amg-legend .lg.warn::before { background: #d97706 }
+
+.amg-tbl .amg-in { font-size: 11.5px }
+@media (max-width: 640px) {
+  .amg-name { min-width: 72px; max-width: 84px; font-size: 12px; padding: 4px 6px !important }
+  .amg-tbl .amg-tot { right: auto; min-width: 60px }
+  .amg-tbl tbody .amg-tot { position: static }
+  .amg-wrap { max-height: calc(100vh - 150px) }
+}
+
+/* 月の一覧はひと月が入るように、画面の幅いっぱいまで広げる */
+@media (min-width: 1200px) {
+  .amg { --amg-w: min(calc(100vw - 48px), 1900px); width: var(--amg-w); margin-left: calc((100% - var(--amg-w)) / 2) }
+  .amg-dh { min-width: 46px }
+}
