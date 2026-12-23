@@ -1,4 +1,5 @@
 import 'server-only';
+import { cache } from 'react';
 import { sql } from './db';
 import { colsReady } from './data';
 import { jstParts } from './time';
@@ -19,7 +20,7 @@ export type HopeRequest = { year: number; month: number; deadline: string | null
  * 依頼日（毎月○日）を過ぎていて、翌月分の受付中（受付開始日〜締切日）で、まだ提出していないとき。
  * 月給の人（役員など）には出さない。
  */
-export async function hopeRequestFor(staffId: number, storeId: number | null): Promise<HopeRequest | null> {
+export const hopeRequestFor = cache(async (staffId: number, storeId: number | null): Promise<HopeRequest | null> => {
   if (!storeId) return null;
   const day = await hopeNoticeDay();
   if (!day) return null;
@@ -38,4 +39,4 @@ export async function hopeRequestFor(staffId: number, storeId: number | null): P
     if (r.deadline && today > r.deadline) return null;
     return { year, month, deadline: r.deadline };
   } catch { return null; }
-}
+});

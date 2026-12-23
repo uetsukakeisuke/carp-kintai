@@ -71,8 +71,8 @@ export function Shell({ user, manager, area, badges, children }: {
         {area === 'manage' && <Suspense fallback={null}><SubNav groups={nav.filter((n) => n.pages?.length)} badges={badges} /></Suspense>}
         {children}
       </div>
-      {/* スタッフ画面の下のメニューは、中身まで先に読んでおく（押したらすぐ出る。軽い画面だけなので） */}
-      <NavLinks items={nav.filter((n) => n.bottom !== false)} className="botnav" bottom badges={badges} prefetchAll={area === 'me'} />
+      {/* ナビは触れたときだけ先読みし、複数の動的画面の同時取得で打刻を待たせない */}
+      <NavLinks items={nav.filter((n) => n.bottom !== false)} className="botnav" bottom badges={badges} prefetchAll={false} />
     </div>
   );
 }
