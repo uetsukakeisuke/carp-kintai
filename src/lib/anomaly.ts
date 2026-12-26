@@ -1,6 +1,6 @@
 // 勤怠の自動チェック：打刻の押し忘れや不自然な勤怠を、決まったルールと「その人のいつもの時間」から見つける。
 // 人の目で見ていたものを機械で拾い、確認が必要なものだけを出す（給与計算の前に見る）。
-import { summarizeDay, type PunchKind } from './calc';
+import { summarizeDay, autoBreakDay, type PunchKind } from './calc';
 
 /** 8時間を超えた勤務の警告は、この日から（アプリで打刻を始めた日） */
 export const OVER8_FROM = '2026-12-17';
@@ -60,15 +60,15 @@ export function findAnomalies(opts: { punches: P[]; shifts: S[]; history?: P[]; 
     const past = date < today;
     const list = [...ps].sort((a, b) => a.minute - b.minute);
     const sh = shifts.find((x) => x.staff_id === sid && x.work_date === date);
-    const sum = summarizeDay(list, { isPast: past, plan: sh ? { start: sh.start_min, end: sh.end_min } : null });
+    const sum = summarizeDay(list, { date, isPast: past, plan: sh ? { start: sh.start_min, end: sh.end_min } : null });
     const span = sum.firstIn !== null ? (sum.lastOut ?? list[list.length - 1].minute) - sum.firstIn : 0;
 
     if (past && sum.state === 'missing') add(sid, date, 'bad', 'missing', `出勤 ${hm(sum.firstIn!)} のあと退勤の打刻がありません`);
-    if (past && list[list.length - 1]?.kind === 'break_start') add(sid, date, 'bad', 'open_break', `休憩開始 ${hm(list[list.length - 1].minute)} のあと、休憩終了も退勤もありません`);
+    if (past && !autoBreakDay(date) && list[list.length - 1]?.kind === 'break_start') add(sid, date, 'bad', 'open_break', `休憩開始 ${hm(list[list.length - 1].minute)} のあと、休憩終了も退勤もありません`);
     if (!sum.firstIn && list.length) add(sid, date, 'bad', 'missing', '出勤の打刻がありません（退勤・休憩だけ）');
     if (date >= OVER8_FROM && sum.workMin > 480) add(sid, date, 'warn', 'over8', `実働 ${h(sum.workMin)}（8時間を超えた分は残業）`);
-    if (sum.complete && sum.workMin > 480 && sum.breakMin < 60) add(sid, date, 'warn', 'break_short', `実働 ${h(sum.workMin)} で休憩 ${sum.breakMin}分（8時間を超えるときは60分以上必要）`);
-    else if (sum.complete && sum.workMin > 360 && sum.breakMin < 45) add(sid, date, 'warn', 'break_short', `実働 ${h(sum.workMin)} で休憩 ${sum.breakMin}分（6時間を超えるときは45分以上必要）`);
+    if (sum.complete && !sum.breakAuto && sum.workMin > 480 && sum.breakMin < 60) add(sid, date, 'warn', 'break_short', `実働 ${h(sum.workMin)} で休憩 ${sum.breakMin}分（8時間を超えるときは60分以上必要）`);
+    else if (sum.complete && !sum.breakAuto && sum.workMin > 360 && sum.breakMin < 45) add(sid, date, 'warn', 'break_short', `実働 ${h(sum.workMin)} で休憩 ${sum.breakMin}分（6時間を超えるときは45分以上必要）`);
     if (sum.complete && sum.workMin < 15) add(sid, date, 'warn', 'short', `実働 ${sum.workMin}分しかありません（間違えて押した？）`);
     if (sum.firstIn !== null && span > 13 * 60) add(sid, date, 'bad', 'long', `出勤から ${h(span)} たっています（退勤の押し忘れ？）`);
     if (list.some((p) => p.minute < 6 * 60 || p.minute >= 22 * 60)) add(sid, date, 'info', 'late_night', `${list.filter((p) => p.minute < 360 || p.minute >= 1320).map((p) => hm(p.minute)).join('・')} の打刻があります`);

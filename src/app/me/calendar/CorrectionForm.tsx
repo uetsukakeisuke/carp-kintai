@@ -2,7 +2,7 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { requestCorrectionAction } from '@/app/actions';
-import type { PunchKind } from '@/lib/calc';
+import { placeBreak, type PunchKind } from '@/lib/calc';
 import { PUNCH_LABEL } from '@/components/PunchLog';
 import { useToast } from '@/components/Toast';
 import { call } from '@/lib/call';
@@ -11,13 +11,17 @@ import { call } from '@/lib/call';
 const HOURS: number[] = []; for (let h = 5; h <= 29; h++) HOURS.push(h);
 const MINS: number[] = []; for (let m = 0; m < 60; m++) MINS.push(m);
 const hm = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;
-const KINDS: PunchKind[] = ['in', 'break_start', 'break_end', 'out'];
+const ALL: PunchKind[] = ['in', 'break_start', 'break_end', 'out'];
+const BREAKS: number[] = []; for (let b = 0; b <= 180; b += 5) BREAKS.push(b);
 const r5 = (x: number) => Math.min(1799, Math.max(300, x));
 
 /** 出勤・休憩開始・休憩終了・退勤を1回の申請でまとめて直す。直す打刻にチェックを入れて時刻を選ぶ */
-export function CorrectionForm({ date, current, suggested, planStart, planEnd }: {
+export function CorrectionForm({ autoBreakOn, breakNow, date, current, suggested, planStart, planEnd }: {
+  autoBreakOn: boolean; breakNow: number | null; // 休憩を自動で引く日か／いま入っている休憩（分。null は自動）
   date: string; current: { kind: PunchKind; minute: number | null }[]; suggested: PunchKind | PunchKind[]; planStart: number | null; planEnd: number | null;
 }) {
+  const KINDS: PunchKind[] = autoBreakOn ? ['in', 'out'] : ALL;
+  const [brk, setBrk] = useState<{ on: boolean; v: number | null }>({ on: false, v: breakNow ?? 0 });
   const cur = (k: PunchKind) => current.find((c) => c.kind === k)?.minute ?? null;
   // 今の記録がなければ、シフトの時間から見当をつける（休憩はシフトの真ん中あたり）
   const guess = (k: PunchKind) => {
@@ -26,7 +30,7 @@ export function CorrectionForm({ date, current, suggested, planStart, planEnd }:
     const s = planStart ?? 600, e = planEnd ?? s + 480, mid = s + Math.floor((e - s) / 2);
     return r5(k === 'in' ? s : k === 'out' ? e : k === 'break_start' ? mid - 30 : mid + 30);
   };
-  const init = () => Object.fromEntries(KINDS.map((k) => [k, { on: false, minute: guess(k), del: false }])) as Record<PunchKind, { on: boolean; minute: number; del: boolean }>;
+  const init = () => Object.fromEntries(ALL.map((k) => [k, { on: false, minute: guess(k), del: false }])) as Record<PunchKind, { on: boolean; minute: number; del: boolean }>;
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState(init);
   const [reason, setReason] = useState('');
@@ -35,7 +39,7 @@ export function CorrectionForm({ date, current, suggested, planStart, planEnd }:
   const [toast, node] = useToast();
   const router = useRouter();
   const set = (k: PunchKind, v: Partial<{ on: boolean; minute: number; del: boolean }>) => { setErr(''); setRows((x) => ({ ...x, [k]: { ...x[k], ...v } })); };
-  const begin = () => { const r = init(); for (const k of [suggested].flat()) r[k].on = true; setRows(r); setErr(''); setOpen(true); };
+  const begin = () => { const r = init(); for (const k of [suggested].flat()) r[k].on = true; setRows(r); setBrk({ on: false, v: breakNow ?? 0 }); setErr(''); setOpen(true); };
 
   const picked = KINDS.filter((k) => rows[k].on);
   // 直したあとの時刻（チェックしていない打刻は今の記録）で順番を確かめる
@@ -43,20 +47,29 @@ export function CorrectionForm({ date, current, suggested, planStart, planEnd }:
   // 順番がおかしくても申請はできる（店長が見て判断する）。気づけるように知らせるだけ
   let warn = '';
   for (let i = 1; i < after.length; i++) if (after[i].m < after[i - 1].m) { warn = `${PUNCH_LABEL[after[i].k]}が${PUNCH_LABEL[after[i - 1].k]}（${hm(after[i - 1].m)}）より前になっています。このままでも申請できます（店長が確認します）`; break; }
-  const bad = '';
+  // 休憩を直すときは、出勤と退勤がそろってから（記録はそのまん中に置く。計算に使うのは長さだけ）
+  const at = (k: PunchKind) => after.find((x) => x.k === k)?.m ?? null;
+  const inM = at('in'), outM = at('out');
+  const brkAt = autoBreakOn && brk.on && brk.v !== null && inM !== null && outM !== null ? placeBreak(inM, outM, brk.v) : null;
+  const brkItems: { kind: PunchKind; minute: number }[] = !autoBreakOn || !brk.on ? []
+    : brk.v === null ? (breakNow === null ? [] : [{ kind: 'break_start', minute: -1 }, { kind: 'break_end', minute: -1 }])
+    : brkAt ? [{ kind: 'break_start', minute: brkAt[0] }, { kind: 'break_end', minute: brkAt[1] }] : [];
+  const bad = !autoBreakOn || !brk.on || brk.v === null || brkAt ? ''
+    : inM === null || outM === null ? '休憩を直すには、出勤と退勤の時刻も必要です（勤務中のときは、退勤してから申請してください）' : '休憩が勤務の長さを超えています';
+  const count = picked.length + (brkItems.length ? 1 : 0);
   // 休憩の開始と終了が片方だけになるとき（止めはしない。今まさに休憩中のこともあるため）
   const hasK = (k: PunchKind) => after.some((x) => x.k === k);
   const half = (rows.break_start.on || rows.break_end.on) && hasK('break_start') !== hasK('break_end')
     ? `${hasK('break_start') ? '休憩終了' : '休憩開始'}の記録がありません。休憩を取っていないなら、もう片方も「取り消す」にしてください` : '';
   const same = picked.filter((k) => !rows[k].del && cur(k) === rows[k].minute);
 
-  if (!open) return <div><button className="btn" style={{ width: '100%' }} onClick={begin}>打刻の修正を申請（出勤・休憩・退勤をまとめて）</button>{node}</div>;
+  if (!open) return <div><button className="btn" style={{ width: '100%' }} onClick={begin}>打刻の修正を申請（{autoBreakOn ? '出勤・退勤・休憩' : '出勤・休憩・退勤'}をまとめて）</button>{node}</div>;
   return (
     <div className="card cr-card">
       <div className="cr-head">
-        <p className="sub" style={{ margin: 0 }}>直す打刻にチェックを入れて、正しい時刻を1分単位で選んでください。出勤・休憩・退勤をまとめて1回で申請できます。押し間違えた打刻は「取り消す」にできます。</p>
-        <button type="button" className="btn ghost" onClick={() => { const all = picked.length < KINDS.length; setErr(''); setRows((x) => Object.fromEntries(KINDS.map((k) => [k, { ...x[k], on: all }])) as typeof x); }}>
-          {picked.length < KINDS.length ? '4つすべて直す' : 'チェックを外す'}
+        <p className="sub" style={{ margin: 0 }}>直す打刻にチェックを入れて、正しい時刻を1分単位で選んでください。まとめて1回で申請できます。押し間違えた打刻は「取り消す」にできます。{autoBreakOn && '休憩は自動で引いています（6時間を超えたら45分、8時間を超えたら60分）。休憩を取らなかった日・長さが違う日だけ直してください。'}</p>
+        <button type="button" className="btn ghost" onClick={() => { const all = picked.length < KINDS.length; setErr(''); setRows((x) => ({ ...x, ...Object.fromEntries(KINDS.map((k) => [k, { ...x[k], on: all }])) }) as typeof x); }}>
+          {picked.length < KINDS.length ? (autoBreakOn ? '出勤と退勤を直す' : '4つすべて直す') : 'チェックを外す'}
         </button>
       </div>
       <div className="cr-rows" role="group" aria-label="直す打刻">
@@ -85,6 +98,19 @@ export function CorrectionForm({ date, current, suggested, planStart, planEnd }:
             </div>
           );
         })}
+        {autoBreakOn && (
+          <div className={`cr-row${brk.on ? ' on' : ''}`}>
+            <label className="cr-k" htmlFor="cc-brk"><input id="cc-brk" type="checkbox" checked={brk.on} onChange={(e) => { setErr(''); setBrk((x) => ({ ...x, on: e.target.checked })); }} /><b>休憩</b></label>
+            <span className="sub cr-now">今 <span className="num">{breakNow === null ? '自動' : breakNow ? `${breakNow}分` : 'なし'}</span></span>
+            <span className="cr-time">
+              <select className="sel" aria-label="実際の休憩" disabled={!brk.on} value={brk.v === null ? 'auto' : String(brk.v)}
+                onChange={(e) => { setErr(''); setBrk({ on: true, v: e.target.value === 'auto' ? null : Number(e.target.value) }); }}>
+                {breakNow !== null && <option value="auto">自動に戻す</option>}
+                {[...new Set([...BREAKS, ...(breakNow === null ? [] : [breakNow])])].sort((a, b) => a - b).map((b) => <option key={b} value={b}>{b ? `${b}分` : '休憩なし'}</option>)}
+              </select>
+            </span>
+          </div>
+        )}
       </div>
       <div className="formgrid">
         <label htmlFor="cr">理由</label>
@@ -97,14 +123,14 @@ export function CorrectionForm({ date, current, suggested, planStart, planEnd }:
       {err && <p className="err">{err}</p>}
       <div className="actions">
         <button className="btn" style={{ flex: 1 }} onClick={() => setOpen(false)}>やめる</button>
-        <button className="btn primary" style={{ flex: 2 }} disabled={pending || !picked.length || !!bad} onClick={() => {
+        <button className="btn primary" style={{ flex: 2 }} disabled={pending || !count || !!bad} onClick={() => {
           if (!reason.trim()) { setErr('理由を入力してください'); return; }
           start(async () => {
-            const r = await call(() => requestCorrectionAction(date, picked.map((k) => ({ kind: k, minute: rows[k].del ? -1 : rows[k].minute })), reason));
+            const r = await call(() => requestCorrectionAction(date, [...picked.map((k) => ({ kind: k, minute: rows[k].del ? -1 : rows[k].minute })), ...brkItems], reason));
             if (!r.ok) { setErr(r.error); return; }
             setOpen(false); setReason(''); toast(r.message ?? '申請しました');
           });
-        }}>{picked.length > 1 ? `${picked.length}件まとめて申請する` : '申請する'}</button>
+        }}>{count > 1 ? `${count}件まとめて申請する` : '申請する'}</button>
       </div>
       {node}
     </div>

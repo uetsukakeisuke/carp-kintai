@@ -72,7 +72,7 @@ export async function learning(storeId: number, params: ForecastParams): Promise
   }
   for (const [k, ps] of byStaffDay) {
     const d = k.split('|')[1];
-    work.set(d, (work.get(d) ?? 0) + summarizeDay(ps, { isPast: true }).workMin);
+    work.set(d, (work.get(d) ?? 0) + summarizeDay(ps, { isPast: true, date: d }).workMin);
   }
   const loads = new Map<string, Load>();
   for (const e of events) {

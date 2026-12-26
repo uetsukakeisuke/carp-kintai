@@ -7,6 +7,7 @@ import {
 } from '@/lib/auth';
 import { sql, audit } from '@/lib/db';
 import { recordPunch, resolveWorkDay, decideCorrections, requestCorrections, upsertShift, publishMonth, minWages, replaceDayPunches, listStores, hopePartsReady, LOCK } from '@/lib/data';
+import { reqLabels } from '@/components/PunchLog';
 import { minWageAt, wageAt, canPunch, type PunchKind } from '@/lib/calc';
 import { cleanParts, type Part } from '@/lib/shift-parts';
 import { previewImport, applyImport, MAX_FILE as MAX_IMPORT_FILE, type ImportPreview } from '@/lib/shift-import-data';
@@ -88,7 +89,7 @@ export async function terminalStateAction(staffId: number) {
   const t = await currentTerminal();
   if (!t) return { ok: false as const, error: 'この端末は店舗端末として設定されていません' };
   const day = await resolveWorkDay(Number(staffId));
-  return { ok: true as const, punches: day.punches.map((p) => ({ kind: p.kind, minute: p.minute })) };
+  return { ok: true as const, date: day.date, punches: day.punches.map((p) => ({ kind: p.kind, minute: p.minute })) };
 }
 export async function terminalPunchAction(staffId: number, code: string, kind: PunchKind, face?: FaceIn): Promise<Result> {
   const t = await currentTerminal();
@@ -119,12 +120,12 @@ export async function requestCorrectionAction(date: string, rawItems: { kind: Pu
   await requestCorrections(u.id, date, ord, String(reason).trim().slice(0, 200));
   notifyLater({
     kind: 'correction_request', title: '打刻の修正申請が届きました',
-    body: `${u.name}さん ${dateLabel(date)}（${ord.length}件）`, url: '/manage/attendance', to: { managers: true },
+    body: `${u.name}さん ${dateLabel(date)}（${reqLabels(ord, date).map(([a, b]) => `${a} ${b}`).join('・')}）`, url: '/manage/attendance', to: { managers: true },
     data: { staffId: u.id, date, count: ord.length },
   });
   revalidatePath('/me');
   revalidatePath('/manage/attendance');
-  return { ok: true, message: `${ord.map((x) => PUNCH_LABEL[x.kind] + (x.minute === -1 ? 'の取り消し' : '')).join('・')}の修正を申請しました。店長の承認待ちです` };
+  return { ok: true, message: `${reqLabels(ord, date).map(([a, b]) => a + (b === '取り消し' ? 'の取り消し' : '')).join('・')}の修正を申請しました。店長の承認待ちです` };
 }
 
 // ---------- シフト希望 ----------
@@ -538,7 +539,11 @@ export async function editPunchesAction(staffId: number, date: string, items: { 
   if (!Array.isArray(items) || items.length > 20) return { ok: false, error: '打刻の内容が正しくありません' };
   for (const it of items) if (!KINDS.includes(it.kind) || !isMin(it.minute)) return { ok: false, error: '打刻の内容が正しくありません' };
   const sorted = [...items].sort((a, b) => a.minute - b.minute);
-  for (let i = 1; i < sorted.length; i++) if (sorted[i].minute === sorted[i - 1].minute) return { ok: false, error: '同じ時刻の打刻が2つあります' };
+  for (let i = 1; i < sorted.length; i++) {
+    // 「休憩なし」は長さ0の休憩として入る
+    const zero = sorted[i - 1].kind === 'break_start' && sorted[i].kind === 'break_end';
+    if (sorted[i].minute === sorted[i - 1].minute && !zero) return { ok: false, error: '同じ時刻の打刻が2つあります' };
+  }
   const seq: { kind: PunchKind; minute: number }[] = [];
   for (const it of sorted) {
     if (!canPunch(seq, it.kind)) return { ok: false, error: `打刻の順番が正しくありません（${PUNCH_LABEL[it.kind]} ${Math.floor(it.minute / 60)}:${String(it.minute % 60).padStart(2, '0')}）。出勤 →（休憩開始 → 休憩終了）→ 退勤 の順にしてください` };

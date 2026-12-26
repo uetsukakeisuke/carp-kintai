@@ -2,9 +2,9 @@ import { requireManager } from '@/lib/auth';
 import Link from '@/components/IntentLink';
 import { listStores, listStaff, punchesBetween, publishedShifts, listCorrections, ratesFor, whoIsWorking } from '@/lib/data';
 import { NowWorking } from '@/components/NowWorking';
-import { summarizeDay, laborCost, wageAt, planCost, type PunchKind } from '@/lib/calc';
+import { summarizeDay, shownPunches, autoBreakDay, laborCost, wageAt, planCost, type PunchKind } from '@/lib/calc';
 import { jstParts, addDays, dateLabel, hm, yen, WD, weekday } from '@/lib/time';
-import { PunchLog, STATE_LABEL, PUNCH_LABEL } from '@/components/PunchLog';
+import { PunchLog, STATE_LABEL, reqLabels } from '@/components/PunchLog';
 import { ActionButton } from '@/components/ActionButton';
 import { decideCorrectionAction } from '@/app/actions';
 import { EditPunchesButton, AddAttendance } from './PunchEditor';
@@ -32,7 +32,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   const rows = staff.map((s) => {
     const ps = punches.filter((p) => p.staff_id === s.id);
     const sh = shifts.find((x) => x.staff_id === s.id);
-    const sum = summarizeDay(ps, { isPast: d < now.date, now: d === now.date ? now.minute : null, plan: sh ? { start: sh.start_min, end: sh.end_min } : null });
+    const sum = summarizeDay(ps, { date: d, isPast: d < now.date, now: d === now.date ? now.minute : null, plan: sh ? { start: sh.start_min, end: sh.end_min } : null });
     const w = wageAt(rates.get(s.id) ?? [], d) ?? 0;
     const cost = sum.firstIn !== null ? laborCost(sum.workMin, w) : 0;
     const plan = sh ? planCost({ start: sh.start_min, end: sh.end_min, parts: sh.parts }, w).total : 0;
@@ -53,7 +53,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   for (const s of staff) for (let i = 1; i <= 13; i++) {
     const k = addDays(now.date, -i);
     const ps = weekPunches.filter((p) => p.staff_id === s.id && p.work_date === k);
-    if (ps.length && summarizeDay(ps, { isPast: true }).state === 'missing') missing.push({ name: s.name, date: k });
+    if (ps.length && summarizeDay(ps, { isPast: true, date: k }).state === 'missing') missing.push({ name: s.name, date: k });
   }
   // 直近2週間で顔の確認が必要な打刻（一致しない・写真なし）
   const faceChecks = weekPunches.filter((p) => p.face === 'mismatch' || p.face === 'skipped' || p.face === 'reregistered')
@@ -64,13 +64,13 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   // 申請どおりに直したとき、出勤→休憩開始→休憩終了→退勤 の順番が崩れるなら知らせる（申請は止めない）
   const orderWarn = (key: string, items: typeof pending) => {
     const [sid, date] = [Number(key.split('|')[0]), key.split('|')[1]];
-    const order = ['in', 'break_start', 'break_end', 'out'] as const;
+    const order: PunchKind[] = autoBreakDay(date) ? ['in', 'out'] : ['in', 'break_start', 'break_end', 'out'];
     const m = new Map<string, number>();
     for (const p of weekPunches.filter((x) => x.staff_id === sid && x.work_date === date)) if (!m.has(p.kind)) m.set(p.kind, p.minute);
     for (const q of items) { if (q.minute === -1) m.delete(q.kind); else m.set(q.kind, q.minute); }
     const seq = order.filter((k) => m.has(k)).map((k) => m.get(k)!);
     const broken = seq.some((v, i) => i > 0 && v < seq[i - 1]);
-    const half = m.has('break_start') !== m.has('break_end');
+    const half = !autoBreakDay(date) && m.has('break_start') !== m.has('break_end');
     return broken || half ? <span className="flag f-late" title="申請どおりに直すと、打刻の順番か休憩の組み合わせがおかしくなります。中身を見てから承認・却下してください">{broken ? '順番に注意' : '休憩が片方だけ'}</span> : null;
   };
   const groups: { key: string; name: string; date: string; ids: number[]; items: typeof pending; reasons: string[] }[] = [];
@@ -96,11 +96,11 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
             {groups.map((g) => (
               <tr key={g.key}>
                 <td className="head"><b>{g.name}</b><span className="sub">{dateLabel(g.date)}</span></td>
-                <td data-label="修正内容"><span className="cr-list">{g.items.map((q) => <span key={q.id} className="nchip"><b>{PUNCH_LABEL[q.kind]}</b> <span className="num">{q.minute === -1 ? '取り消し' : hm(q.minute)}</span></span>)}{orderWarn(g.key, g.items)}</span></td>
+                <td data-label="修正内容"><span className="cr-list">{reqLabels(g.items, g.date).map(([a, b]) => <span key={a} className="nchip"><b>{a}</b> <span className="num">{b}</span></span>)}{orderWarn(g.key, g.items)}</span></td>
                 <td data-label="理由" className="wrap"><span className="sub" style={{ marginLeft: 'auto' }}>{g.reasons.join(' ／ ')}</span></td>
                 <td className="acts" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                   <ActionButton action={decideCorrectionAction.bind(null, g.ids, false)}>却下</ActionButton>{' '}
-                  <ActionButton className="btn primary" action={decideCorrectionAction.bind(null, g.ids, true)}>{g.ids.length > 1 ? `${g.ids.length}件まとめて承認` : '承認する'}</ActionButton>
+                  <ActionButton className="btn primary" action={decideCorrectionAction.bind(null, g.ids, true)}>{reqLabels(g.items, g.date).length > 1 ? `${reqLabels(g.items, g.date).length}件まとめて承認` : '承認する'}</ActionButton>
                 </td>
               </tr>
             ))}
@@ -136,8 +136,8 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
             <tr key={s.id}>
               <td className="head"><b>{s.name}</b></td>
               <td data-label="予定" className="num">{sh ? (isSplit(sh.parts) ? <span title="時間帯が分かれたシフト">{partsText(sh.parts, ' ')}</span> : `${hm(sh.start_min)}〜${hm(sh.end_min)}`) : '—'}</td>
-              <td data-label="打刻" className="wrap full"><span style={{ marginLeft: 'auto' }}><PunchLog punches={ps} /></span></td>
-              <td data-label="休憩" className={`num${sum.breakMin ? '' : ' hide-sp'}`}>{sum.breakMin ? `${sum.breakMin}分` : '—'}</td>
+              <td data-label="打刻" className="wrap full"><span style={{ marginLeft: 'auto' }}><PunchLog punches={shownPunches(ps, d)} /></span></td>
+              <td data-label="休憩" className={`num${sum.breakMin ? '' : ' hide-sp'}`}>{sum.breakMin ? `${sum.breakMin}分${sum.breakAuto ? '（自動）' : ''}` : '—'}</td>
               <td data-label="実働" className={`num${sum.firstIn !== null ? '' : ' hide-sp'}`}>{sum.firstIn !== null ? `${(sum.workMin / 60).toFixed(1)}h` : '—'}</td>
               <td data-label="状態" className="wrap amt"><span style={{ marginLeft: 'auto' }}><span className={`stt s-${sum.state}`}>{STATE_LABEL[sum.state]}</span>{flags.map(([c, t]) => <span key={t} className={`flag f-${c}`}>{t}</span>)}</span></td>
               <td data-label="人件費" className={`num${cost ? '' : ' hide-sp'}`}>{cost ? yen(cost) : '—'}</td>

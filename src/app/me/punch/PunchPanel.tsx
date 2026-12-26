@@ -12,7 +12,7 @@ import { Clock } from '@/components/Clock';
 import { Keypad } from '@/components/Keypad';
 import { call } from '@/lib/call';
 
-export function PunchPanel({ allowed, reClockIn, staffId, face = true }: { allowed: PunchKind[]; reClockIn: boolean; serverNow: number; staffId: number; face?: boolean }) {
+export function PunchPanel({ allowed, reClockIn, breaks, staffId, face = true }: { allowed: PunchKind[]; reClockIn: boolean; breaks: boolean; serverNow: number; staffId: number; face?: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [toast, toastNode] = useToast();
@@ -50,7 +50,7 @@ export function PunchPanel({ allowed, reClockIn, staffId, face = true }: { allow
   return (
     <>
       <Clock />
-      <PunchButtons allowed={allowed} reClockIn={reClockIn} disabled={pending} onPunch={(k) => {
+      <PunchButtons breaks={breaks} allowed={allowed} reClockIn={reClockIn} disabled={pending} onPunch={(k) => {
         setErr(''); setCode(''); setKind(k);
         if (k === 'out') { if (face) setFaceStep(''); else record(''); } // 退勤は打刻コード不要
       }} />

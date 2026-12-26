@@ -2,12 +2,14 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { editPunchesAction } from '@/app/actions';
-import { summarizeDay, NEXT, type PunchKind } from '@/lib/calc';
+import { summarizeDay, NEXT, autoBreakDay, shownPunches, enteredBreak, placeBreak, type PunchKind } from '@/lib/calc';
+import { reqLabels } from '@/components/PunchLog';
 import { useToast } from '@/components/Toast';
 import { call } from '@/lib/call';
 
 const LABEL: Record<PunchKind, string> = { in: '出勤', break_start: '休憩開始', break_end: '休憩終了', out: '退勤' };
-const KINDS: PunchKind[] = ['in', 'break_start', 'break_end', 'out'];
+const ALL: PunchKind[] = ['in', 'break_start', 'break_end', 'out'];
+const BREAKS = Array.from({ length: 37 }, (_, i) => i * 5); // 0〜180分
 const HOURS = Array.from({ length: 30 }, (_, i) => i); // 0〜29時（24時以降は翌日）
 const MINS = Array.from({ length: 60 }, (_, i) => i);
 const hm = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;
@@ -19,7 +21,13 @@ function Editor({ staffId, name, date, dateText, punches, plan, requests = [], o
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [rows, setRows] = useState<Row[]>(() => punches.map((p, i) => ({ key: i, id: p.id, kind: p.kind, minute: p.minute })));
+  // 休憩を自動で引く日は、出勤・退勤だけを並べ、休憩は分数で選ぶ（null は自動）
+  const autoB = autoBreakDay(date);
+  const KINDS = autoB ? (['in', 'out'] as PunchKind[]) : ALL;
+  const was = autoB ? enteredBreak(punches) : null;
+  const [brk, setBrk] = useState<number | null>(was);
+  const [brkAt, setBrkAt] = useState<[number, number] | null>(null); // 申請の時刻をそのまま使うとき（申請が「承認」になるように）
+  const [rows, setRows] = useState<Row[]>(() => shownPunches(punches, date).map((p, i) => ({ key: i, id: p.id, kind: p.kind, minute: p.minute })));
   const [reason, setReason] = useState('');
   const [err, setErr] = useState('');
   let seq = 100;
@@ -27,11 +35,26 @@ function Editor({ staffId, name, date, dateText, punches, plan, requests = [], o
   // 順番のチェック（出勤 →（休憩開始 → 休憩終了）→ 退勤）
   let bad = '';
   { let last: PunchKind | 'none' = 'none'; for (const r of sorted) { if (!NEXT[last].includes(r.kind)) { bad = `${LABEL[r.kind]} ${hm(r.minute)} の順番が正しくありません`; break; } last = r.kind; } }
-  const sum = summarizeDay(sorted, { isPast: true });
+  // 保存する打刻：休憩を入れたときは、最初の勤務のまん中に休憩の組を足す
+  const firstIn = sorted.find((r) => r.kind === 'in'), firstOut = sorted.find((r) => r.kind === 'out');
+  let all: { id?: number; kind: PunchKind; minute: number }[] = sorted;
+  if (autoB && brk !== null && !bad) {
+    const fits = brkAt && firstIn && firstOut && brkAt[0] > firstIn.minute && brkAt[1] < firstOut.minute ? brkAt : null;
+    const pos = fits ?? (firstIn && firstOut ? placeBreak(firstIn.minute, firstOut.minute, brk) : null);
+    if (!pos) bad = firstIn && firstOut ? '休憩が勤務の長さを超えています' : '休憩を入れるには、出勤と退勤の両方が必要です';
+    else {
+      const i = sorted.indexOf(firstIn!);
+      all = [...sorted.slice(0, i + 1), { kind: 'break_start', minute: pos[0] }, { kind: 'break_end', minute: pos[1] }, ...sorted.slice(i + 1)];
+    }
+  }
+  const sum = summarizeDay(all, { isPast: true, date });
+  const bs = requests.find((q) => q.kind === 'break_start'), be = requests.find((q) => q.kind === 'break_end');
+  const useBreak = () => { if (!bs || !be) return; if (bs.minute === -1) { setBrk(null); setBrkAt(null); } else { setBrk(be.minute - bs.minute); setBrkAt([bs.minute, be.minute]); } };
+  const reqs = autoB ? requests.filter((q) => q.kind === 'in' || q.kind === 'out') : requests;
   const upd = (key: number, v: Partial<Row>) => setRows((x) => x.map((r) => (r.key === key ? { ...r, ...v } : r)));
   const add = () => {
     const last = sorted[sorted.length - 1];
-    const kind: PunchKind = last ? NEXT[last.kind][NEXT[last.kind].length - 1] : 'in';
+    const kind: PunchKind = last ? (NEXT[last.kind].at(-1) ?? 'in') : 'in';
     const minute = last ? Math.min(last.minute + 60, 29 * 60 + 59) : plan?.start ?? 600;
     setRows((x) => [...x, { key: Date.now() + seq++, kind, minute }]);
   };
@@ -45,7 +68,7 @@ function Editor({ staffId, name, date, dateText, punches, plan, requests = [], o
   const save = () => {
     setErr('');
     start(async () => {
-      const r = await call(() => editPunchesAction(staffId, date, sorted.map((x) => ({ id: x.id ?? null, kind: x.kind, minute: x.minute })), reason));
+      const r = await call(() => editPunchesAction(staffId, date, all.map((x) => ({ id: x.id ?? null, kind: x.kind, minute: x.minute })), reason));
       if (!r.ok) { setErr(r.error); return; }
       onSaved(r.message ?? '直しました'); onClose();
     });
@@ -58,13 +81,19 @@ function Editor({ staffId, name, date, dateText, punches, plan, requests = [], o
         {requests.length > 0 && (
           <div className="pe-req">
             <b>本人からの修正申請</b>
-            {requests.map((q) => (
+            {reqs.map((q) => (
               <div key={q.id} className="pe-req-row">
                 <span><b>{LABEL[q.kind]}</b> {q.minute === -1 ? <>を<b className="bad-t">取り消す</b></> : <>を <span className="num">{hm(q.minute)}</span> に</>}<span className="sub">　{q.reason}</span></span>
                 <button type="button" className="btn sm" onClick={() => useRequest(q)}>{q.minute === -1 ? 'この打刻を外す' : 'この時刻を入れる'}</button>
               </div>
             ))}
-            {requests.length > 1 && <button type="button" className="btn sm" style={{ justifySelf: 'start' }} onClick={() => requests.forEach((q) => useRequest(q))}>申請の時刻をすべて入れる</button>}
+            {autoB && bs && be && (
+              <div className="pe-req-row">
+                <span><b>休憩</b> を <span className="num">{reqLabels([bs, be], date)[0][1]}</span> に<span className="sub">　{bs.reason}</span></span>
+                <button type="button" className="btn sm" onClick={useBreak}>この休憩を入れる</button>
+              </div>
+            )}
+            {requests.length > 1 && <button type="button" className="btn sm" style={{ justifySelf: 'start' }} onClick={() => { reqs.forEach((q) => useRequest(q)); if (autoB) useBreak(); }}>申請の時刻をすべて入れる</button>}
             <p className="sub" style={{ margin: 0 }}>申請と同じ時刻で保存すると、申請は「承認」になります。</p>
           </div>
         )}
@@ -85,13 +114,21 @@ function Editor({ staffId, name, date, dateText, punches, plan, requests = [], o
           ))}
           {!sorted.length && <p className="sub" style={{ margin: 0 }}>打刻がありません。「＋ 打刻を足す」で入れてください。</p>}
         </div>
+        {autoB && sorted.length > 0 && (
+          <label className="row" style={{ gap: 8, marginTop: 8 }}><b>休憩</b>
+            <select className="sel" aria-label="休憩" value={brk === null ? 'auto' : String(brk)} onChange={(e) => { setBrkAt(null); setBrk(e.target.value === 'auto' ? null : Number(e.target.value)); }}>
+              <option value="auto">自動（6時間超で45分・8時間超で60分）</option>
+              {[...new Set([...BREAKS, ...(brk === null ? [] : [brk])])].sort((a, b) => a - b).map((b) => <option key={b} value={b}>{b ? `${b}分` : '休憩なし'}</option>)}
+            </select>
+          </label>
+        )}
         <div className="row" style={{ gap: 8, margin: '8px 0' }}>
           <button type="button" className="btn" onClick={add}>＋ 打刻を足す</button>
           {plan && !rows.some((r) => r.kind === 'in' || r.kind === 'out') && <button type="button" className="btn" onClick={fillPlan}>予定どおり入れる</button>}
           {plan && rows.some((r) => r.kind === 'in') && !rows.some((r) => r.kind === 'out') && <button type="button" className="btn" onClick={() => setRows((x) => [...x, { key: Date.now(), kind: 'out', minute: plan.end }])}>退勤を予定の{hm(plan.end)}で入れる</button>}
         </div>
-        {bad ? <p className="err">{bad}。出勤 →（休憩開始 → 休憩終了）→ 退勤 の順にしてください。</p>
-          : sorted.length > 0 && <div className="delta">実働 <b className="num">{(sum.workMin / 60).toFixed(2).replace(/\.?0+$/, '')}時間</b>（休憩 {sum.breakMin}分）{sum.state === 'missing' && '・退勤がまだありません'}</div>}
+        {bad ? <p className="err">{bad}。{!autoB ? '出勤 →（休憩開始 → 休憩終了）→ 退勤 の順にしてください。' : !bad.startsWith('休憩') && '出勤 → 退勤 の順にしてください。'}</p>
+          : sorted.length > 0 && <div className="delta">実働 <b className="num">{(sum.workMin / 60).toFixed(2).replace(/\.?0+$/, '')}時間</b>（休憩 {sum.breakMin}分{sum.breakAuto ? '・自動' : ''}）{sum.state === 'missing' && '・退勤がまだありません'}</div>}
         <label className="sub" htmlFor="peR" style={{ display: 'block', marginTop: 10 }}>理由（任意）</label>
         <input id="peR" className="in" style={{ width: '100%' }} value={reason} maxLength={200} placeholder="例：退勤の押し忘れ" onChange={(e) => setReason(e.target.value)} />
         {err && <p className="err" role="alert">{err}</p>}

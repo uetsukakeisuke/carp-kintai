@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { terminalStateAction, terminalPunchAction, checkPunchCodeAction } from '@/app/actions';
-import { NEXT, lastKind, type PunchKind } from '@/lib/calc';
+import { nextKinds, lastKind, shownPunches, type PunchKind } from '@/lib/calc';
 import { detectFace, loadFace, faceBackend } from '@/lib/face-client';
 import { identify, saveLocalFace, PASS_THRESHOLD } from '@/lib/face-local';
 import { Keypad } from '@/components/Keypad';
@@ -16,8 +16,8 @@ import { call } from '@/lib/call';
  *  - 登録されていない顔 → 「はじめての方」から、名前と打刻コードで本人が登録
  * 顔の特徴はこの端末の中だけに保存し、サーバーには照合の結果だけを送る。
  */
-type Row = { id: number; name: string; punches?: { kind: PunchKind; minute: number }[] };
-type Found = { id: number; name: string; punches: { kind: PunchKind; minute: number }[]; dist: number | null; registered: boolean; code: string };
+type Row = { id: number; name: string; date?: string; punches?: { kind: PunchKind; minute: number }[] };
+type Found = { id: number; name: string; date: string; punches: { kind: PunchKind; minute: number }[]; dist: number | null; registered: boolean; code: string };
 type Phase =
   | { t: 'scan' } | { t: 'loading'; name: string } | { t: 'found'; f: Found; countdown: number | null }
   | { t: 'done'; text: string; bad?: boolean } | { t: 'unknown' }
@@ -87,15 +87,16 @@ export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunch
 
   // 本人とわかったら、その人の今日の状態を読み、出勤前なら自動で出勤へ
   const found = useCallback(async (row: Row, dist: number | null, registered = false, code = '') => {
-    const show = (punches: { kind: PunchKind; minute: number }[]) =>
-      setPhase({ t: 'found', f: { id: row.id, name: row.name, punches, dist, registered, code }, countdown: punches.length === 0 ? AUTO_SEC : null });
-    if (row.punches) show(row.punches); else setPhase({ t: 'loading', name: row.name });
+    const show = (punches: { kind: PunchKind; minute: number }[], date: string) =>
+      setPhase({ t: 'found', f: { id: row.id, name: row.name, date, punches, dist, registered, code }, countdown: punches.length === 0 ? AUTO_SEC : null });
+    if (row.punches) show(row.punches, row.date ?? ''); else setPhase({ t: 'loading', name: row.name });
     const x = await call(() => terminalStateAction(row.id));
     const cur = phaseRef.current;
     if (!x.ok) { if (!row.punches) { setPhase({ t: 'done', text: x.error, bad: true }); setTimeout(() => back(row.id), 3000); } return; }
     // スマホで打刻していたなど、端末の情報が古かったときだけ画面を直す
     const stillMe = (cur.t === 'found' && cur.f.id === row.id) || (cur.t === 'loading' && cur.name === row.name);
-    if (stillMe && (!row.punches || x.punches.length !== row.punches.length)) show(x.punches);
+    const fresh = shownPunches(x.punches, x.date);
+    if (stillMe && (!row.punches || x.date !== row.date || fresh.length !== row.punches.length)) show(fresh, x.date);
   }, [back]);
 
   // 自動出勤のカウントダウン
@@ -213,7 +214,7 @@ export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunch
                     <>
                       <span className="sub">{last ? `最後の打刻：${PUNCH_LABEL[last.kind]} ${hm(last.minute)}` : ''}</span>
                       <div className="fp-btns">
-                        {NEXT[lk].map((k) => (
+                        {nextKinds(p.f.punches, p.f.date).map((k) => (
                           <button key={k} className={`pbtn p-${k}`} onClick={() => punch(p.f, k)}>{k === 'in' && lk === 'out' ? 'もう一度出勤' : PUNCH_LABEL[k]}</button>
                         ))}
                       </div>

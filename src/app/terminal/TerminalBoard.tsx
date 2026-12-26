@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { terminalStateAction, terminalPunchAction, disableTerminalAction, checkPunchCodeAction } from '@/app/actions';
-import { NEXT, lastKind, type PunchKind } from '@/lib/calc';
+import { nextKinds, lastKind, shownPunches, autoBreakDay, type PunchKind } from '@/lib/calc';
 import { Keypad } from '@/components/Keypad';
 import { Clock } from '@/components/Clock';
 import { PunchButtons } from '@/components/PunchButtons';
@@ -14,13 +14,14 @@ import { loadFace } from '@/lib/face-client';
 import { FacePass } from './FacePass';
 
 const hm = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;
-type Row = { id: number; name: string; state: string; plan: { start: number; end: number } | null; punches: { kind: PunchKind; minute: number }[] };
+type Row = { id: number; name: string; date: string; state: string; plan: { start: number; end: number } | null; punches: { kind: PunchKind; minute: number }[] };
 
 export function TerminalBoard({ storeName, rows, managers }: { storeName: string; rows: Row[]; managers: { id: number; name: string }[] }) {
   const router = useRouter();
   const [sel, setSel] = useState<Row | null>(null);
   const [pin, setPin] = useState('');
   const [punches, setPunches] = useState<{ kind: PunchKind; minute: number }[] | null>(null);
+  const [day, setDay] = useState(''); // その打刻の勤務日（休憩を打刻する日かどうか）
   const [faceKind, setFaceKind] = useState<PunchKind | null>(null);
   const [codeKind, setCodeKind] = useState<PunchKind | null>(null); // 打刻コードを入れている打刻
   // 店舗端末では顔認証の準備を最初にしておく
@@ -32,7 +33,7 @@ export function TerminalBoard({ storeName, rows, managers }: { storeName: string
   // 顔パス（カメラの前に立つだけ）と、名前を選んで打刻を切り替える。端末ごとに覚えておく
   const [mode, setMode] = useState<'face' | 'name' | null>(null);
   useEffect(() => { let m: string | null = null; try { m = localStorage.getItem('kintai-terminal-mode'); } catch {} setMode(m === 'name' ? 'name' : 'face'); }, []);
-  const faceRows = useMemo(() => rows.map((r) => ({ id: r.id, name: r.name, punches: r.punches })), [rows]);
+  const faceRows = useMemo(() => rows.map((r) => ({ id: r.id, name: r.name, date: r.date, punches: shownPunches(r.punches, r.date) })), [rows]);
   const changeMode = (m: 'face' | 'name') => { setMode(m); try { localStorage.setItem('kintai-terminal-mode', m); } catch {} };
   const [mgr, setMgr] = useState<number>(managers[0]?.id ?? 0);
 
@@ -48,7 +49,7 @@ export function TerminalBoard({ storeName, rows, managers }: { storeName: string
     start(async () => {
       const x = await call(() => terminalStateAction(r.id));
       if (!x.ok) { setErr(x.error); return; }
-      setPunches(x.punches);
+      setDay(x.date); setPunches(shownPunches(x.punches, x.date));
     });
   };
   // 退勤はそのまま顔の確認へ。それ以外は打刻コードを入れてから
@@ -110,7 +111,7 @@ export function TerminalBoard({ storeName, rows, managers }: { storeName: string
             ) : (
               <>
                 <p className="meta">{sel.plan ? `今日のシフト ${hm(sel.plan.start)}〜${hm(sel.plan.end)}` : '今日のシフトはありません'}</p>
-                <PunchButtons allowed={NEXT[lastKind(punches)]} reClockIn={lastKind(punches) === 'out'} disabled={pending} onPunch={punch} />
+                <PunchButtons breaks={!autoBreakDay(day)} allowed={nextKinds(punches, day)} reClockIn={lastKind(punches) === 'out'} disabled={pending} onPunch={punch} />
                 {punches.length > 0 && <div className="todaylog" style={{ marginTop: 12 }}><PunchLog punches={punches} /></div>}
               </>
             )}

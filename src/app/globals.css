@@ -1375,3 +1375,4 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
 .cr-row .cr-now { justify-self: end; white-space: nowrap }
 .cr-row .cr-time { grid-column: 1 / -1 } .cr-row .cr-del { grid-column: 1 / -1; justify-self: start }
 .cr-time .sel { min-width: 80px; min-height: 40px }
+@media (max-width: 640px) { .cr-head { flex-wrap: wrap } .cr-head > p { flex: 1 1 100% } }

@@ -2,7 +2,7 @@ import { Suspense } from 'react';
 import { requireUser } from '@/lib/auth';
 import { resolveWorkDay, publishedShifts, whoIsWorking } from '@/lib/data';
 import { NowWorking } from '@/components/NowWorking';
-import { summarizeDay, NEXT, lastKind } from '@/lib/calc';
+import { summarizeDay, nextKinds, lastKind, shownPunches, autoBreakDay } from '@/lib/calc';
 import { jstParts, hm } from '@/lib/time';
 import { PunchPanel } from './PunchPanel';
 import { PunchLog, STATE_LABEL } from '@/components/PunchLog';
@@ -22,11 +22,12 @@ export default async function PunchPage() {
   // 予定表・台帳・全員の勤務状況・希望提出案内は別々に読み込む。
   const day = await resolveWorkDay(u.id);
   const [plan] = await publishedShifts(day.date, day.date, { staffId: u.id });
-  const s = summarizeDay(day.punches, { now: day.minute, plan: plan ? { start: plan.start_min, end: plan.end_min } : null });
-  const lk = lastKind(day.punches);
+  const s = summarizeDay(day.punches, { date: day.date, now: day.minute, plan: plan ? { start: plan.start_min, end: plan.end_min } : null });
+  const lk = lastKind(shownPunches(day.punches, day.date));
+  const autoB = autoBreakDay(day.date);
   const dayWord = day.date === jstParts().date ? '今日' : '前日';
   const planText = plan ? (isSplit(plan.parts) ? partsText(plan.parts) : `${hm(plan.start_min)}〜${hm(plan.end_min)}`) : '';
-  const alert = workAlert(day.punches, day.minute);
+  const alert = workAlert(day.punches, day.minute, day.date);
   const lastP = day.punches[day.punches.length - 1] as (typeof day.punches)[number] & { via?: string };
   const autoOut = lastP?.kind === 'out' && lastP.via === 'auto' ? lastP.minute : null;
   const hmm = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;
@@ -34,24 +35,24 @@ export default async function PunchPage() {
     <div className="narrow">
       {alert.kind === 'break' && (
         <div className="banner bad work-alert" role="alert">
-          <span><b>休憩を取ってください。</b>休憩なしで{Math.floor(alert.min / 60)}時間{alert.min % 60}分働いています。<b>{hmm(alert.outAt)}</b>になると自動で退勤になります。</span>
+          <span><b>休憩を取ってください。</b>{autoB ? <>出勤から{Math.floor(alert.min / 60)}時間{alert.min % 60}分たちました。まだなら45分以上休んでください。</> : <>休憩なしで{Math.floor(alert.min / 60)}時間{alert.min % 60}分働いています。</>}<b>{hmm(alert.outAt)}</b>になると自動で退勤になります。</span>
         </div>
       )}
       {autoOut !== null && (
         <Link className="banner bad work-alert" href={`/me/calendar?ym=${day.date.slice(0, 7)}&d=${day.date}`}>
-          <span><b>{hmm(autoOut)}に自動で退勤にしました。</b>休憩なしで8時間に達したためです。まだ働いていた場合は、退勤時刻の修正を申請してください。</span>
+          <span><b>{hmm(autoOut)}に自動で退勤にしました。</b>{autoB ? '出勤から9時間（休憩1時間を引いて8時間）' : '休憩なしで8時間'}に達したためです。まだ働いていた場合は、退勤時刻の修正を申請してください。</span>
           <span className="btn primary">修正を申請する</span>
         </Link>
       )}
       <PushPrompt />
       <div className="punchcard">
-        <PunchPanel allowed={NEXT[lk]} reClockIn={lk === 'out'} serverNow={Date.now()} staffId={u.id} />
+        <PunchPanel allowed={nextKinds(day.punches, day.date)} breaks={!autoB} reClockIn={lk === 'out'} serverNow={Date.now()} staffId={u.id} />
         <div className="pstate">
           <span className={`stt s-${s.state}`}>{STATE_LABEL[s.state]}</span>
           <span className="sub">{plan ? `${dayWord}のシフト ${planText}` : '今日のシフトはありません'}</span>
         </div>
         {day.punches.length > 0 && (
-          <div className="todaylog"><PunchLog punches={day.punches} />{s.workMin > 0 && <span className="sub">実働 {Math.floor(s.workMin / 60)}時間{s.workMin % 60}分</span>}</div>
+          <div className="todaylog"><PunchLog punches={shownPunches(day.punches, day.date)} />{s.workMin > 0 && <span className="sub">実働 {Math.floor(s.workMin / 60)}時間{s.workMin % 60}分{autoB && s.breakMin ? `（休憩${s.breakMin}分を引いた時間）` : ''}</span>}</div>
         )}
       </div>
       <Suspense fallback={null}><HopeBanner staffId={u.id} storeId={u.store_id} /></Suspense>

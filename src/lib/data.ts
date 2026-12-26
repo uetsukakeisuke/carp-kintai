@@ -1,7 +1,7 @@
 import 'server-only';
 import type postgres from 'postgres';
 import { sql, audit } from './db';
-import { canPunch, decideWorkDay, type Punch, type PunchKind, type WageRate } from './calc';
+import { nextKinds, autoBreakDay, decideWorkDay, type Punch, type PunchKind, type WageRate } from './calc';
 import { addDays, DAY_BOUNDARY_MIN, jstParts, ymd, daysInMonth } from './time';
 import { cleanParts, type Part } from './shift-parts';
 
@@ -78,7 +78,8 @@ export async function recordPunch(staffId: number, kind: PunchKind, via: 'mobile
   return sql.begin(async (tx) => {
     await tx`select pg_advisory_xact_lock(${LOCK.punch}, ${staffId})`;
     const day = await resolveWorkDay(staffId, new Date(), tx as unknown as postgres.Sql); // 順番が来てから、同じ接続で今の打刻を読む
-    if (!canPunch(day.punches, kind)) return { ok: false as const, error: 'いまはこの打刻はできません。画面を更新して状態を確認してください。' };
+    if (kind === 'break_start' && autoBreakDay(day.date)) return { ok: false as const, error: '休憩の打刻はなくなりました（自動で引きます）。画面を更新してください。' };
+    if (!nextKinds(day.punches, day.date).includes(kind)) return { ok: false as const, error: 'いまはこの打刻はできません。画面を更新して状態を確認してください。' };
     const last = day.punches[day.punches.length - 1];
     if (last && day.minute - last.minute < 1 && last.kind === kind) return { ok: false as const, error: '同じ打刻が続けて押されました。' };
     const [st] = await tx<{ store_id: number | null }[]>`select store_id from staff where id = ${staffId}`;

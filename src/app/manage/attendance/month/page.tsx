@@ -43,7 +43,7 @@ export default async function AttendanceMonthPage({ searchParams }: { searchPara
       const dp = ps.filter((p) => p.staff_id === s.id && p.work_date === day.d);
       const sh = shifts.find((x) => x.staff_id === s.id && x.work_date === day.d);
       if (!dp.length && !sh) continue;
-      const sum = summarizeDay(dp, { isPast: day.d < now.date, now: day.d === now.date ? now.minute : null, plan: sh ? { start: sh.start_min, end: sh.end_min } : null });
+      const sum = summarizeDay(dp, { date: day.d, isPast: day.d < now.date, now: day.d === now.date ? now.minute : null, plan: sh ? { start: sh.start_min, end: sh.end_min } : null });
       cells[day.d] = {
         in: sum.firstIn, out: sum.lastOut, work: dp.length ? sum.workMin : 0, brk: sum.breakMin, state: sum.state,
         plan: sh ? [sh.start_min, sh.end_min] : null,

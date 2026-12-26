@@ -140,3 +140,45 @@ describe('深夜営業：日付をまたぐ勤務', () => {
     expect(s.nightMin).toBe(210);
   });
 });
+
+import { AUTO_BREAK_FROM, enteredBreak, nextKinds, placeBreak } from './calc';
+import { workAlert } from './work-rules';
+describe('休憩を自動で引く日（12/27〜）', () => {
+  const D = AUTO_BREAK_FROM, OLD = '2026-12-26';
+  const day = (...x: Punch[]) => summarizeDay(x, { isPast: true, date: D });
+  it('6時間ちょうどは引かない、超えたら45分、8時間を超えたら60分', () => {
+    expect(day(P('in', '9:00'), P('out', '15:00'))).toMatchObject({ workMin: 360, breakMin: 0 });
+    expect(day(P('in', '9:00'), P('out', '16:00'))).toMatchObject({ workMin: 375, breakMin: 45, breakAuto: true });
+    expect(day(P('in', '9:00'), P('out', '17:00'))).toMatchObject({ workMin: 435, breakMin: 45 });
+    expect(day(P('in', '9:00'), P('out', '18:00'))).toMatchObject({ workMin: 480, breakMin: 60, overtimeMin: 0 });
+  });
+  it('前の日までは打刻した休憩のまま（出した給与を変えない）', () => {
+    expect(summarizeDay([P('in', '9:00'), P('out', '18:00')], { isPast: true, date: OLD })).toMatchObject({ workMin: 540, breakMin: 0 });
+  });
+  it('入力した休憩（なし・30分）があればそちらを使う', () => {
+    expect(day(P('in', '9:00'), P('break_start', '12:00'), P('break_end', '12:00'), P('out', '17:00'))).toMatchObject({ workMin: 480, breakMin: 0, breakAuto: false });
+    expect(day(P('in', '9:00'), P('break_start', '12:00'), P('break_end', '12:30'), P('out', '17:00'))).toMatchObject({ workMin: 450, breakMin: 30 });
+  });
+  it('中抜けの時間は休憩に数え、引きすぎない', () => {
+    expect(day(P('in', '9:00'), P('out', '12:00'), P('in', '13:00'), P('out', '17:00'))).toMatchObject({ workMin: 420, breakMin: 0 });
+  });
+  it('押せるのは出勤・退勤だけ。給与報告にも入る', () => {
+    expect(nextKinds([P('in', '9:00')], D)).toEqual(['out']);
+    expect(nextKinds([P('in', '9:00')], OLD)).toEqual(['break_start', 'out']);
+    expect(nextKinds([P('in', '9:00'), P('break_start', '12:00')], OLD)).toEqual(['break_end']);
+    const r = buildReportRows({ staff: [{ id: 1, name: 'A', store: 'S', employment: 'x', transport: 0, commuteMeans: null, rates: [{ effective_from: '2020-01-01', hourly: 1000 }] }],
+      days: [{ staffId: 1, date: OLD, punches: [P('in', '9:00'), P('out', '16:00')] }, { staffId: 1, date: D, punches: [P('in', '9:00'), P('out', '16:00')] }] });
+    expect(r.rows[0].regularMin).toBe(420 + 375);
+  });
+  it('休憩の置き場所と長さ', () => {
+    expect(placeBreak(540, 1020, 30)).toEqual([765, 795]);
+    expect(placeBreak(540, 560, 30)).toBeNull();
+    expect(enteredBreak([P('in', '9:00')])).toBeNull();
+  });
+  it('9時〜18時の人を17時に退勤させない（自動退勤は出勤から9時間）', () => {
+    const p = [P('in', '9:00')];
+    expect(workAlert(p, 17 * 60, D)).toMatchObject({ kind: 'break', outAt: 1080 });
+    expect(workAlert(p, 18 * 60, D)).toEqual({ kind: 'auto_out', at: 1080 });
+    expect(workAlert(p, 17 * 60, OLD)).toEqual({ kind: 'auto_out', at: 1020 });
+  });
+});

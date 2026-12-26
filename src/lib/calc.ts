@@ -19,6 +19,37 @@ export function autoBreak(duration: number): number {
   return duration > 480 ? 60 : duration > 360 ? 45 : 0;
 }
 
+/**
+ * この勤務日から、打刻は出勤・退勤だけ。休憩は自動で引く（6時間超で45分、8時間超で60分）。
+ * これより前の日は、実際に打刻した休憩のまま計算する（すでに出した給与を変えない）。
+ * 休憩を取らなかった・長く取った日は、修正申請か店長の「直す」で休憩の分数を入れる（休憩開始・終了の組で残し、あればそちらを使う）。
+ */
+export const AUTO_BREAK_FROM = '2026-12-27';
+export const autoBreakDay = (date: string | null | undefined): boolean => !!date && date >= AUTO_BREAK_FROM;
+/** 画面や順番の確認に使う打刻。自動で引く日は、休憩の組を外して出勤・退勤だけにする */
+export function shownPunches<T extends { kind: PunchKind }>(punches: T[], date: string): T[] {
+  return autoBreakDay(date) ? punches.filter((p) => p.kind === 'in' || p.kind === 'out') : punches;
+}
+/** 入力された休憩（分）。入力がなければ null（＝自動） */
+export function enteredBreak(punches: Punch[]): number | null {
+  let open: number | null = null, total: number | null = null;
+  for (const p of [...punches].sort((a, b) => a.minute - b.minute)) {
+    if (p.kind === 'break_start') open ??= p.minute;
+    else if (p.kind === 'break_end' && open !== null) { total = (total ?? 0) + p.minute - open; open = null; }
+  }
+  return total;
+}
+/** 休憩 n 分を、出勤〜退勤のまん中に置く（記録用の時刻。計算には長さだけを使う） */
+export function placeBreak(inMin: number, outMin: number, n: number): [number, number] | null {
+  if (n < 0 || outMin - inMin < n + 2) return null;
+  const s = inMin + Math.floor((outMin - inMin - n) / 2);
+  return [s, s + n];
+}
+/** その日にいま押せる打刻 */
+export function nextKinds(punches: Punch[], date: string): PunchKind[] {
+  return NEXT[lastKind(shownPunches(punches, date))].filter((k) => !(k === 'break_start' && autoBreakDay(date)));
+}
+
 /** 次に押せる打刻（退勤後はもう一度出勤できる） */
 export const NEXT: Record<PunchKind | 'none', PunchKind[]> = {
   none: ['in'],
@@ -42,6 +73,7 @@ export interface DaySummary {
   segments: Segment[];
   workMin: number;     // 実働（全区間の合計、休憩を除く）
   breakMin: number;
+  breakAuto: boolean;  // 休憩を自動で引いた日（入力した休憩ではない）
   nightMin: number;    // 22:00〜翌5:00 の実働
   regularMin: number;  // 1日8時間までの実働
   overtimeMin: number; // 1日8時間を超えた実働
@@ -57,9 +89,10 @@ export interface DaySummary {
  */
 export function summarizeDay(
   punches: Punch[],
-  opts: { now?: number | null; plan?: { start: number; end: number } | null; isPast?: boolean } = {},
+  opts: { now?: number | null; plan?: { start: number; end: number } | null; isPast?: boolean; date?: string } = {},
 ): DaySummary {
-  const list = [...punches].sort((a, b) => a.minute - b.minute);
+  const auto = autoBreakDay(opts.date);
+  const list = (auto ? shownPunches(punches, opts.date!) : [...punches]).sort((a, b) => a.minute - b.minute);
   const segments: Segment[] = [];
   let cur: Segment | null = null;
   let breakOpen: number | null = null;
@@ -87,8 +120,17 @@ export function summarizeDay(
     cur.live = true;
     segments.push(cur);
   }
-  const workMin = segments.reduce((a, s) => a + Math.max(0, s.end - s.start - s.breakMin), 0);
-  const breakMin = segments.reduce((a, s) => a + s.breakMin, 0);
+  let workMin = segments.reduce((a, s) => a + Math.max(0, s.end - s.start - s.breakMin), 0);
+  let breakMin = segments.reduce((a, s) => a + s.breakMin, 0);
+  let breakAuto = false;
+  if (auto) {
+    const entered = enteredBreak(punches);
+    breakAuto = entered === null;
+    // 一度退勤して戻った日は、抜けていた時間も休憩に数える（引きすぎない）
+    const gap = segments.reduce((a, s, i) => a + (i ? Math.max(0, s.start - segments[i - 1].end) : 0), 0);
+    breakMin = Math.min(workMin, entered ?? Math.max(0, autoBreak(workMin) - gap));
+    workMin -= breakMin;
+  }
   // 深夜（22:00〜翌5:00）の実働：区間の深夜帯から、深夜帯に取った休憩を差し引く
   const nightMin = segments.reduce(
     (a, s) => a + overlap(s.start, s.end, NIGHT_START, NIGHT_END) - s.breaks.reduce((b, [x, y]) => b + overlap(x, y, NIGHT_START, NIGHT_END), 0),
@@ -106,6 +148,7 @@ export function summarizeDay(
     segments,
     workMin,
     breakMin,
+    breakAuto,
     nightMin,
     regularMin: Math.min(workMin, DAILY_LIMIT),
     overtimeMin: Math.max(0, workMin - DAILY_LIMIT),
@@ -175,7 +218,7 @@ export function buildReportRows(input: {
     const groups = new Map<number, { days: number; reg: number; ot: number; first: string; last: string }>();
     for (const d of input.days.filter((x) => x.staffId === st.id).sort((a, b) => a.date.localeCompare(b.date))) {
       if (!d.punches.some((p) => p.kind === 'in')) continue;
-      const s = summarizeDay(d.punches, { isPast: true });
+      const s = summarizeDay(d.punches, { isPast: true, date: d.date });
       if (!s.complete) { warnings.push({ staffId: st.id, name: st.name, date: d.date }); continue; }
       const w = wageAt(st.rates, d.date);
       if (w === null) { warnings.push({ staffId: st.id, name: st.name, date: d.date }); continue; }

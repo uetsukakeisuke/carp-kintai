@@ -5,7 +5,7 @@ describe('連続勤務の決まり', () => {
   it('休憩なしで6時間を超えたら休憩のお知らせ、8時間で自動退勤', () => {
     const p = [{ kind: 'in' as const, minute: 540 }];
     expect(workAlert(p, 540 + 359)).toEqual({ kind: 'none' });
-    expect(workAlert(p, 540 + 360)).toEqual({ kind: 'break', min: 360, outAt: 1020 });
+    expect(workAlert(p, 540 + 360)).toEqual({ kind: 'break', min: 360, since: 540, outAt: 1020 });
     expect(workAlert(p, 540 + 480)).toEqual({ kind: 'auto_out', at: 1020 });
     expect(workAlert(p, 540 + 600)).toEqual({ kind: 'auto_out', at: 1020 }); // 遅れて気づいても8時間ちょうどで退勤
   });

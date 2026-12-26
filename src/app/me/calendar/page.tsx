@@ -1,9 +1,9 @@
 import Link from '@/components/IntentLink';
 import { requireUser } from '@/lib/auth';
 import { punchesBetween, publishedShifts, listCorrections } from '@/lib/data';
-import { summarizeDay, planCost, type PunchKind } from '@/lib/calc';
+import { summarizeDay, shownPunches, autoBreakDay, enteredBreak, planCost, type PunchKind } from '@/lib/calc';
 import { jstParts, daysInMonth, ymd, weekday, WD, hm, hshort, dateLabel, hoursLabel, addDays } from '@/lib/time';
-import { PunchLog, STATE_LABEL, PUNCH_LABEL } from '@/components/PunchLog';
+import { PunchLog, STATE_LABEL, reqLabels } from '@/components/PunchLog';
 import { CorrectionForm } from './CorrectionForm';
 import { TaskList } from '@/components/TaskList';
 import { tasksOfStore, storeOf, toItem } from '@/lib/tasks';
@@ -55,7 +55,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     const k = ymd(y, m, d), w = weekday(k);
     const sh = shifts.find((s) => s.work_date === k);
     const ps = punches.filter((p) => p.work_date === k);
-    const s = summarizeDay(ps, { isPast: k < now.date, now: k === now.date ? now.minute : null, plan: sh ? { start: sh.start_min, end: sh.end_min } : null });
+    const s = summarizeDay(ps, { date: k, isPast: k < now.date, now: k === now.date ? now.minute : null, plan: sh ? { start: sh.start_min, end: sh.end_min } : null });
     if (sh) { planDays++; planMin += planCost({ start: sh.start_min, end: sh.end_min, parts: sh.parts }, 0).workMin; }
     if (s.firstIn !== null) { workDays++; workMin += s.workMin; }
     let badge = null;
@@ -87,7 +87,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   }
   const sh = shifts.find((s) => s.work_date === sel);
   const ps = punches.filter((p) => p.work_date === sel);
-  const s = summarizeDay(ps, { isPast: sel < now.date, now: sel === now.date ? now.minute : null, plan: sh ? { start: sh.start_min, end: sh.end_min } : null });
+  const s = summarizeDay(ps, { date: sel, isPast: sel < now.date, now: sel === now.date ? now.minute : null, plan: sh ? { start: sh.start_min, end: sh.end_min } : null });
   const myReqs = reqs.filter((r) => r.work_date === sel);
   const KIND_ORDER: PunchKind[] = ['in', 'break_start', 'break_end', 'out'];
   // 今日からあとの日は、受発注の入荷・出荷の予定も出す
@@ -123,15 +123,15 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           ? <><b>{hm(sh.start_min)}〜{hm(sh.end_min)}</b><span className="sub" style={{ fontFamily: 'inherit' }}>　勤務 {hoursLabel(planCost({ start: sh.start_min, end: sh.end_min, parts: sh.parts }, 0).workMin)}（{sh.parts.length}回に分かれています）</span>
               <span className="cdparts">{sh.parts.map(([a, b]) => <span key={a} className="nchip">{hm(a)}〜{hm(b)}</span>)}</span></>
           : `${hm(sh.start_min)}〜${hm(sh.end_min)}`) : 'なし'}</span></div>
-        <div className="cdrow"><span className="sub">打刻</span><span><PunchLog punches={ps} /></span></div>
-        {s.firstIn !== null && <div className="cdrow"><span className="sub">実働</span><span className="num">{hoursLabel(s.workMin)}{s.breakMin ? `（休憩 ${s.breakMin}分）` : ''}</span></div>}
+        <div className="cdrow"><span className="sub">打刻</span><span><PunchLog punches={shownPunches(ps, sel)} /></span></div>
+        {s.firstIn !== null && <div className="cdrow"><span className="sub">実働</span><span className="num">{hoursLabel(s.workMin)}{s.breakMin ? `（休憩 ${s.breakMin}分${s.breakAuto ? '・自動' : ''}）` : autoBreakDay(sel) && !s.breakAuto ? '（休憩なし）' : ''}</span></div>}
         {(['pending', 'approved', 'rejected'] as const).map((st) => {
           const qs = myReqs.filter((q) => q.status === st).sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
-          return qs.length ? <div key={st} className={`reqst q-${st}`}>{qs.map((q) => `${PUNCH_LABEL[q.kind]} ${q.minute === -1 ? '取り消し' : hm(q.minute)}`).join('・')} に修正 ・ {st === 'pending' ? '承認待ち' : st === 'approved' ? '承認されました' : '却下されました'}</div> : null;
+          return qs.length ? <div key={st} className={`reqst q-${st}`}>{reqLabels(qs, sel).map(([a, b]) => `${a} ${b}`).join('・')} に修正 ・ {st === 'pending' ? '承認待ち' : st === 'approved' ? '承認されました' : '却下されました'}</div> : null;
         })}
         {sel <= now.date && (s.firstIn !== null || sh) && (
-          <CorrectionForm date={sel} current={(['in', 'break_start', 'break_end', 'out'] as PunchKind[]).map((k) => ({ kind: k, minute: ps.find((p) => p.kind === k)?.minute ?? null }))}
-            suggested={s.state === 'missing' ? 'out' : s.firstIn === null && sel < now.date ? ['in', 'out'] : 'in'} planStart={sh?.start_min ?? null} planEnd={sh?.end_min ?? null} />
+          <CorrectionForm key={sel} autoBreakOn={autoBreakDay(sel)} breakNow={enteredBreak(ps)} date={sel} current={(['in', 'break_start', 'break_end', 'out'] as PunchKind[]).map((k) => ({ kind: k, minute: ps.find((p) => p.kind === k)?.minute ?? null }))}
+            suggested={s.state === 'done' && autoBreakDay(sel) ? [] : s.state === 'missing' ? 'out' : s.firstIn === null && sel < now.date ? ['in', 'out'] : 'in'} planStart={sh?.start_min ?? null} planEnd={sh?.end_min ?? null} />
         )}
         <div className="cdday">
           <div className="brief-h"><b>この日の予定</b></div>
