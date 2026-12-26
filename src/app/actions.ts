@@ -108,12 +108,12 @@ export async function requestCorrectionAction(date: string, rawItems: { kind: Pu
   const u = await requireUser();
   if (!isDate(date) || !Array.isArray(rawItems)) return { ok: false, error: '入力内容を確認してください' };
   const items = rawItems.map((x) => ({ kind: x?.kind, minute: Number(x?.minute) }));
+  // minute が -1 の打刻は「取り消す」（押し間違えた休憩開始など）
   if (!items.length) return { ok: false, error: '直す打刻を1つ以上選んでください' };
-  if (items.length > KINDS.length || items.some((x) => !KINDS.includes(x.kind) || !isMin(x.minute))) return { ok: false, error: '入力内容を確認してください' };
+  if (items.length > KINDS.length || items.some((x) => !KINDS.includes(x.kind) || !(isMin(x.minute) || x.minute === -1))) return { ok: false, error: '入力内容を確認してください' };
   if (new Set(items.map((x) => x.kind)).size !== items.length) return { ok: false, error: '同じ打刻が2つ含まれています' };
-  // 申請する時刻どうしの順番（出勤 → 休憩開始 → 休憩終了 → 退勤）
+  // 順番（出勤 → 休憩開始 → 休憩終了 → 退勤）がおかしくても申請は受け付ける。店長が見て承認・却下する
   const ord = [...items].sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
-  for (let i = 1; i < ord.length; i++) if (ord[i].minute <= ord[i - 1].minute) return { ok: false, error: `${PUNCH_LABEL[ord[i].kind]}は${PUNCH_LABEL[ord[i - 1].kind]}より後の時刻にしてください` };
   if (!String(reason).trim()) return { ok: false, error: '理由を入力してください' };
   if (date > jstParts().date) return { ok: false, error: '未来の日付は申請できません' };
   await requestCorrections(u.id, date, ord, String(reason).trim().slice(0, 200));
@@ -124,7 +124,7 @@ export async function requestCorrectionAction(date: string, rawItems: { kind: Pu
   });
   revalidatePath('/me');
   revalidatePath('/manage/attendance');
-  return { ok: true, message: `${ord.map((x) => PUNCH_LABEL[x.kind]).join('・')}の修正を申請しました。店長の承認待ちです` };
+  return { ok: true, message: `${ord.map((x) => PUNCH_LABEL[x.kind] + (x.minute === -1 ? 'の取り消し' : '')).join('・')}の修正を申請しました。店長の承認待ちです` };
 }
 
 // ---------- シフト希望 ----------

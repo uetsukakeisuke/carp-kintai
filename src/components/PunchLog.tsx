@@ -1,6 +1,9 @@
 import type { PunchKind } from '@/lib/calc';
 import { hm } from '@/lib/time';
 
+/** 修正申請で「この打刻を取り消す（なかったことにする）」を表す時刻 */
+export const DEL_MIN = -1;
+export const reqTime = (m: number, hm: (x: number) => string) => (m === DEL_MIN ? '取り消し' : hm(m));
 export const PUNCH_LABEL: Record<PunchKind, string> = { in: '出勤', break_start: '休憩開始', break_end: '休憩終了', out: '退勤' };
 export const STATE_LABEL: Record<string, string> = { none: '—', before: '出勤前', working: '勤務中', break: '休憩中', done: '退勤済み', missing: '退勤の打刻なし', absent: '未出勤' };
 

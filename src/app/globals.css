@@ -1103,7 +1103,7 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
 /* 打刻の修正申請（出勤・休憩・退勤をまとめて） */
 .cr-card { background: var(--surface-2); display: grid; gap: 10px }
 .cr-rows { display: grid; gap: 6px }
-.cr-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 6.5em; gap: 8px; align-items: center; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface) }
+.cr-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface) }
 .cr-row.on { border-color: color-mix(in srgb, var(--accent) 45%, transparent) }
 .cr-row .sel:disabled { opacity: .45 }
 .cr-k { display: flex; gap: 8px; align-items: center; min-height: 36px; cursor: pointer; white-space: nowrap }
@@ -1365,3 +1365,13 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
 .lnk { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 1px 8px; margin: 1px 0; border-radius: 99px; background: var(--accent-soft); color: var(--accent); font-size: .92em; font-weight: 600; text-decoration: none; word-break: break-all; vertical-align: baseline }
 .lnk:hover { text-decoration: underline }
 .tk-note { white-space: pre-wrap }
+
+/* 修正申請：1分単位の時刻と「取り消す」 */
+.cr-time { display: inline-flex; gap: 4px } .cr-time .sel { width: auto; min-width: 74px }
+.cr-time.del { opacity: .45; text-decoration: line-through }
+.cr-del { grid-column: 1 / -1; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--bad) }
+/* 修正申請の行：1段目「打刻名・今の記録」、2段目「時・分・取り消す」 */
+.cr-row { grid-template-columns: minmax(0, 1fr) auto !important; row-gap: 6px }
+.cr-row .cr-now { justify-self: end; white-space: nowrap }
+.cr-row .cr-time { grid-column: 1 / -1 } .cr-row .cr-del { grid-column: 1 / -1; justify-self: start }
+.cr-time .sel { min-width: 80px; min-height: 40px }

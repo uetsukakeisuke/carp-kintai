@@ -127,7 +127,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         {s.firstIn !== null && <div className="cdrow"><span className="sub">実働</span><span className="num">{hoursLabel(s.workMin)}{s.breakMin ? `（休憩 ${s.breakMin}分）` : ''}</span></div>}
         {(['pending', 'approved', 'rejected'] as const).map((st) => {
           const qs = myReqs.filter((q) => q.status === st).sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
-          return qs.length ? <div key={st} className={`reqst q-${st}`}>{qs.map((q) => `${PUNCH_LABEL[q.kind]} ${hm(q.minute)}`).join('・')} に修正 ・ {st === 'pending' ? '承認待ち' : st === 'approved' ? '承認されました' : '却下されました'}</div> : null;
+          return qs.length ? <div key={st} className={`reqst q-${st}`}>{qs.map((q) => `${PUNCH_LABEL[q.kind]} ${q.minute === -1 ? '取り消し' : hm(q.minute)}`).join('・')} に修正 ・ {st === 'pending' ? '承認待ち' : st === 'approved' ? '承認されました' : '却下されました'}</div> : null;
         })}
         {sel <= now.date && (s.firstIn !== null || sh) && (
           <CorrectionForm date={sel} current={(['in', 'break_start', 'break_end', 'out'] as PunchKind[]).map((k) => ({ kind: k, minute: ps.find((p) => p.kind === k)?.minute ?? null }))}

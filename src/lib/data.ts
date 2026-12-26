@@ -119,6 +119,11 @@ export async function decideCorrections(actorId: number, ids: number[], approve:
     for (const c of cs) {
       if (!approve) continue;
       // 同じ種類の打刻がその日にあれば最初の1件を直す（修正前の時刻は残す）。なければ追加する。
+      // minute が -1 は「取り消し」：その種類の打刻を無効にする（消さずに残す）
+      if (c.minute === -1) {
+        await tx`update punches set voided = true, correction_reason = ${c.reason} where staff_id = ${c.staff_id} and work_date = ${c.work_date} and kind = ${c.kind} and not voided`;
+        continue;
+      }
       const [p] = await tx<{ id: number; minute: number; original_minute: number | null }[]>`
         select id, minute, original_minute from punches where staff_id = ${c.staff_id} and work_date = ${c.work_date} and kind = ${c.kind} and not voided
         order by minute limit 1`;
@@ -288,7 +293,9 @@ export async function replaceDayPunches(actorId: number, staffId: number, date: 
   // 同じ日の本人からの修正申請のうち、直した結果に同じ種類・同じ時刻の打刻があるものは「承認」にする（二重に対応しないように）
   const resolved = await sql<{ id: number }[]>`update correction_requests c set status = 'approved', decided_by = ${actorId}, decided_at = now()
     where c.staff_id = ${staffId} and c.work_date = ${date} and c.status = 'pending'
-      and exists (select 1 from punches p where p.staff_id = c.staff_id and p.work_date = c.work_date and not p.voided and p.kind = c.kind and p.minute = c.minute)
+      and (
+        (c.minute >= 0 and exists (select 1 from punches p where p.staff_id = c.staff_id and p.work_date = c.work_date and not p.voided and p.kind = c.kind and p.minute = c.minute))
+        or (c.minute = -1 and not exists (select 1 from punches p where p.staff_id = c.staff_id and p.work_date = c.work_date and not p.voided and p.kind = c.kind)))
     returning c.id`;
   await audit(actorId, 'punches_edited', { staffId, date, reason, before: before.map((p) => [p.kind, p.minute]), after: items.map((i) => [i.kind, i.minute]), resolvedRequests: resolved.map((r) => Number(r.id)) });
   return { resolved: resolved.length };

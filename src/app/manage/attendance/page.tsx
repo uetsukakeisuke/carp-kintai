@@ -61,6 +61,18 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
     .filter((x, i, a) => x.name && a.findIndex((y) => y.name === x.name && y.date === x.date) === i);
   // 同じ人・同じ日の申請は1つにまとめる（出勤・休憩・退勤をまとめて申請できるため）
   const ORDER: PunchKind[] = ['in', 'break_start', 'break_end', 'out'];
+  // 申請どおりに直したとき、出勤→休憩開始→休憩終了→退勤 の順番が崩れるなら知らせる（申請は止めない）
+  const orderWarn = (key: string, items: typeof pending) => {
+    const [sid, date] = [Number(key.split('|')[0]), key.split('|')[1]];
+    const order = ['in', 'break_start', 'break_end', 'out'] as const;
+    const m = new Map<string, number>();
+    for (const p of weekPunches.filter((x) => x.staff_id === sid && x.work_date === date)) if (!m.has(p.kind)) m.set(p.kind, p.minute);
+    for (const q of items) { if (q.minute === -1) m.delete(q.kind); else m.set(q.kind, q.minute); }
+    const seq = order.filter((k) => m.has(k)).map((k) => m.get(k)!);
+    const broken = seq.some((v, i) => i > 0 && v < seq[i - 1]);
+    const half = m.has('break_start') !== m.has('break_end');
+    return broken || half ? <span className="flag f-late" title="申請どおりに直すと、打刻の順番か休憩の組み合わせがおかしくなります。中身を見てから承認・却下してください">{broken ? '順番に注意' : '休憩が片方だけ'}</span> : null;
+  };
   const groups: { key: string; name: string; date: string; ids: number[]; items: typeof pending; reasons: string[] }[] = [];
   for (const q of [...pending].reverse()) {
     const key = `${q.staff_id}|${q.work_date}`;
@@ -84,7 +96,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
             {groups.map((g) => (
               <tr key={g.key}>
                 <td className="head"><b>{g.name}</b><span className="sub">{dateLabel(g.date)}</span></td>
-                <td data-label="修正内容"><span className="cr-list">{g.items.map((q) => <span key={q.id} className="nchip"><b>{PUNCH_LABEL[q.kind]}</b> <span className="num">{hm(q.minute)}</span></span>)}</span></td>
+                <td data-label="修正内容"><span className="cr-list">{g.items.map((q) => <span key={q.id} className="nchip"><b>{PUNCH_LABEL[q.kind]}</b> <span className="num">{q.minute === -1 ? '取り消し' : hm(q.minute)}</span></span>)}{orderWarn(g.key, g.items)}</span></td>
                 <td data-label="理由" className="wrap"><span className="sub" style={{ marginLeft: 'auto' }}>{g.reasons.join(' ／ ')}</span></td>
                 <td className="acts" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                   <ActionButton action={decideCorrectionAction.bind(null, g.ids, false)}>却下</ActionButton>{' '}

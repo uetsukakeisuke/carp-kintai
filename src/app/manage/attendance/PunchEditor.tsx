@@ -37,6 +37,7 @@ function Editor({ staffId, name, date, dateText, punches, plan, requests = [], o
   };
   // 本人からの修正申請の時刻を入れる（同じ種類の打刻があればいちばん早いものを直し、なければ足す）
   const useRequest = (q: Req) => setRows((x) => {
+    if (q.minute === -1) return x.filter((r) => r.kind !== q.kind); // 取り消しの申請：その種類の打刻を外す
     const same = [...x].filter((r) => r.kind === q.kind).sort((a, b) => a.minute - b.minute)[0];
     return same ? x.map((r) => (r.key === same.key ? { ...r, minute: q.minute } : r)) : [...x, { key: Date.now() + seq++, kind: q.kind, minute: q.minute }];
   });
@@ -59,8 +60,8 @@ function Editor({ staffId, name, date, dateText, punches, plan, requests = [], o
             <b>本人からの修正申請</b>
             {requests.map((q) => (
               <div key={q.id} className="pe-req-row">
-                <span><b>{LABEL[q.kind]}</b> を <span className="num">{hm(q.minute)}</span> に<span className="sub">　{q.reason}</span></span>
-                <button type="button" className="btn sm" onClick={() => useRequest(q)}>この時刻を入れる</button>
+                <span><b>{LABEL[q.kind]}</b> {q.minute === -1 ? <>を<b className="bad-t">取り消す</b></> : <>を <span className="num">{hm(q.minute)}</span> に</>}<span className="sub">　{q.reason}</span></span>
+                <button type="button" className="btn sm" onClick={() => useRequest(q)}>{q.minute === -1 ? 'この打刻を外す' : 'この時刻を入れる'}</button>
               </div>
             ))}
             {requests.length > 1 && <button type="button" className="btn sm" style={{ justifySelf: 'start' }} onClick={() => requests.forEach((q) => useRequest(q))}>申請の時刻をすべて入れる</button>}
