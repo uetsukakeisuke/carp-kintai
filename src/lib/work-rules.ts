@@ -1,6 +1,6 @@
 // 連続勤務の決まり（画面とサーバーの両方で使う）
 // 休憩なしで6時間を超えたら「休憩を取ってください」、8時間に達したら自動で退勤にする。
-import { autoBreakDay, shownPunches, type Punch } from './calc';
+import { autoBreakDay, enteredBreak, openBreak, shownPunches, type Punch } from './calc';
 
 export const BREAK_ALERT_MIN = 6 * 60;
 export const AUTO_OUT_MIN = 8 * 60;
@@ -23,11 +23,13 @@ export function continuousMin(punches: Punch[], nowMinute: number): number | nul
 export type WorkAlert = { kind: 'none' } | { kind: 'break'; min: number; since: number; outAt: number } | { kind: 'auto_out'; at: number };
 export function workAlert(punches: Punch[], nowMinute: number, date?: string): WorkAlert {
   const auto = autoBreakDay(date);
+  if (auto && openBreak(punches, date!)) return { kind: 'none' }; // 休憩中
   const s = continuousStart(auto ? shownPunches(punches, date!) : punches);
   const limit = auto ? AUTO_OUT_SPAN : AUTO_OUT_MIN;
   if (s === null) return { kind: 'none' };
   const min = nowMinute - s;
   if (min >= limit) return { kind: 'auto_out', at: s + limit };
+  if (auto && (enteredBreak(punches) ?? 0) >= 45) return { kind: 'none' }; // もう休憩を取っている
   if (min >= BREAK_ALERT_MIN) return { kind: 'break', min, since: s, outAt: s + limit };
   return { kind: 'none' };
 }

@@ -143,8 +143,8 @@ describe('深夜営業：日付をまたぐ勤務', () => {
 
 import { AUTO_BREAK_FROM, enteredBreak, nextKinds, placeBreak } from './calc';
 import { workAlert } from './work-rules';
-describe('休憩を自動で引く日（12/27〜）', () => {
-  const D = AUTO_BREAK_FROM, OLD = '2026-12-26';
+describe('休憩を自動で引く日（12/26〜）', () => {
+  const D = AUTO_BREAK_FROM, OLD = '2026-12-25';
   const day = (...x: Punch[]) => summarizeDay(x, { isPast: true, date: D });
   it('6時間ちょうどは引かない、超えたら45分、8時間を超えたら60分', () => {
     expect(day(P('in', '9:00'), P('out', '15:00'))).toMatchObject({ workMin: 360, breakMin: 0 });
@@ -174,6 +174,18 @@ describe('休憩を自動で引く日（12/27〜）', () => {
     expect(placeBreak(540, 1020, 30)).toEqual([765, 795]);
     expect(placeBreak(540, 560, 30)).toBeNull();
     expect(enteredBreak([P('in', '9:00')])).toBeNull();
+  });
+  it('切り替えた日に休憩中・休憩済みだった人', () => {
+    const on = [P('in', '9:00'), P('break_start', '12:00')];
+    expect(nextKinds(on, D)).toEqual(['break_end', 'out']);
+    expect(summarizeDay(on, { now: 750, date: D }).state).toBe('break');
+    expect(workAlert(on, 1200, D).kind).toBe('none');
+    const back = [...on, P('break_end', '12:50')];
+    expect(nextKinds(back, D)).toEqual(['out']);
+    expect(day(...back, P('out', '18:00'))).toMatchObject({ breakMin: 50, workMin: 490, breakAuto: false });
+    expect(workAlert(back, 15 * 60 + 10, D).kind).toBe('none');
+    // 休憩開始を押したまま退勤：自動の休憩で計算
+    expect(day(...on, P('out', '18:00'))).toMatchObject({ breakMin: 60, workMin: 480, state: 'done' });
   });
   it('9時〜18時の人を17時に退勤させない（自動退勤は出勤から9時間）', () => {
     const p = [P('in', '9:00')];

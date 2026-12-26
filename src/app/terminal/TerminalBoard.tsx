@@ -33,7 +33,7 @@ export function TerminalBoard({ storeName, rows, managers }: { storeName: string
   // 顔パス（カメラの前に立つだけ）と、名前を選んで打刻を切り替える。端末ごとに覚えておく
   const [mode, setMode] = useState<'face' | 'name' | null>(null);
   useEffect(() => { let m: string | null = null; try { m = localStorage.getItem('kintai-terminal-mode'); } catch {} setMode(m === 'name' ? 'name' : 'face'); }, []);
-  const faceRows = useMemo(() => rows.map((r) => ({ id: r.id, name: r.name, date: r.date, punches: shownPunches(r.punches, r.date) })), [rows]);
+  const faceRows = useMemo(() => rows.map((r) => ({ id: r.id, name: r.name, date: r.date, punches: r.punches })), [rows]);
   const changeMode = (m: 'face' | 'name') => { setMode(m); try { localStorage.setItem('kintai-terminal-mode', m); } catch {} };
   const [mgr, setMgr] = useState<number>(managers[0]?.id ?? 0);
 
@@ -49,7 +49,7 @@ export function TerminalBoard({ storeName, rows, managers }: { storeName: string
     start(async () => {
       const x = await call(() => terminalStateAction(r.id));
       if (!x.ok) { setErr(x.error); return; }
-      setDay(x.date); setPunches(shownPunches(x.punches, x.date));
+      setDay(x.date); setPunches(x.punches);
     });
   };
   // 退勤はそのまま顔の確認へ。それ以外は打刻コードを入れてから
@@ -111,8 +111,8 @@ export function TerminalBoard({ storeName, rows, managers }: { storeName: string
             ) : (
               <>
                 <p className="meta">{sel.plan ? `今日のシフト ${hm(sel.plan.start)}〜${hm(sel.plan.end)}` : '今日のシフトはありません'}</p>
-                <PunchButtons breaks={!autoBreakDay(day)} allowed={nextKinds(punches, day)} reClockIn={lastKind(punches) === 'out'} disabled={pending} onPunch={punch} />
-                {punches.length > 0 && <div className="todaylog" style={{ marginTop: 12 }}><PunchLog punches={punches} /></div>}
+                <PunchButtons breaks={!autoBreakDay(day)} allowed={nextKinds(punches, day)} reClockIn={lastKind(shownPunches(punches, day)) === 'out'} disabled={pending} onPunch={punch} />
+                {punches.length > 0 && <div className="todaylog" style={{ marginTop: 12 }}><PunchLog punches={shownPunches(punches, day)} /></div>}
               </>
             )}
             {err && <p className="err" role="alert" style={{ textAlign: 'center' }}>{err}</p>}

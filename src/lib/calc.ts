@@ -24,7 +24,7 @@ export function autoBreak(duration: number): number {
  * これより前の日は、実際に打刻した休憩のまま計算する（すでに出した給与を変えない）。
  * 休憩を取らなかった・長く取った日は、修正申請か店長の「直す」で休憩の分数を入れる（休憩開始・終了の組で残し、あればそちらを使う）。
  */
-export const AUTO_BREAK_FROM = '2026-12-27';
+export const AUTO_BREAK_FROM = '2026-12-26';
 export const autoBreakDay = (date: string | null | undefined): boolean => !!date && date >= AUTO_BREAK_FROM;
 /** 画面や順番の確認に使う打刻。自動で引く日は、休憩の組を外して出勤・退勤だけにする */
 export function shownPunches<T extends { kind: PunchKind }>(punches: T[], date: string): T[] {
@@ -45,8 +45,12 @@ export function placeBreak(inMin: number, outMin: number, n: number): [number, n
   const s = inMin + Math.floor((outMin - inMin - n) / 2);
   return [s, s + n];
 }
+/** 自動で引く日に、休憩開始を押したままになっているか（切り替えた日だけ起きる） */
+export const openBreak = (punches: Punch[], date: string): boolean => autoBreakDay(date) && lastKind(punches) === 'break_start';
 /** その日にいま押せる打刻 */
 export function nextKinds(punches: Punch[], date: string): PunchKind[] {
+  // 切り替えた日に、もう休憩開始を押していた人は、休憩終了も押せるようにする（退勤もできる）
+  if (openBreak(punches, date)) return ['break_end', 'out'];
   return NEXT[lastKind(shownPunches(punches, date))].filter((k) => !(k === 'break_start' && autoBreakDay(date)));
 }
 
@@ -112,7 +116,7 @@ export function summarizeDay(
       }
     }
   }
-  const onBreak = !!cur && breakOpen !== null;
+  const onBreak = !!cur && (breakOpen !== null || (auto && !opts.isPast && openBreak(punches, opts.date!)));
   const now = opts.now ?? null;
   if (cur && now !== null && !opts.isPast) {
     if (breakOpen !== null) { cur.breakMin += Math.max(0, now - breakOpen); cur.breaks.push([breakOpen, Math.max(breakOpen, now)]); }

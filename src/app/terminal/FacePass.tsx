@@ -95,8 +95,7 @@ export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunch
     if (!x.ok) { if (!row.punches) { setPhase({ t: 'done', text: x.error, bad: true }); setTimeout(() => back(row.id), 3000); } return; }
     // スマホで打刻していたなど、端末の情報が古かったときだけ画面を直す
     const stillMe = (cur.t === 'found' && cur.f.id === row.id) || (cur.t === 'loading' && cur.name === row.name);
-    const fresh = shownPunches(x.punches, x.date);
-    if (stillMe && (!row.punches || x.date !== row.date || fresh.length !== row.punches.length)) show(fresh, x.date);
+    if (stillMe && (!row.punches || x.date !== row.date || x.punches.length !== row.punches.length)) show(x.punches, x.date);
   }, [back]);
 
   // 自動出勤のカウントダウン
@@ -196,7 +195,7 @@ export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunch
             {p.t === 'loading' && <><b className="fp-name">{p.name}さん</b><span className="sub">確認しています…</span></>}
             {p.t === 'done' && <b className="fp-done">{p.bad ? '⚠ ' : '✓ '}{p.text}</b>}
             {p.t === 'found' && (() => {
-              const lk = lastKind(p.f.punches);
+              const lk = lastKind(shownPunches(p.f.punches, p.f.date));
               const last = p.f.punches[p.f.punches.length - 1];
               return (
                 <>

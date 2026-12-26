@@ -11,6 +11,7 @@ export function reqLabels(items: { kind: PunchKind; minute: number }[], date: st
   if (!autoBreakDay(date)) return items.map(one);
   const out = items.filter((q) => q.kind === 'in' || q.kind === 'out').map(one);
   const a = items.find((q) => q.kind === 'break_start'), b = items.find((q) => q.kind === 'break_end');
+  if (!a !== !b) out.push(one((a ?? b)!)); // 切り替え前に出された、片方だけの申請
   if (a && b) out.push(['休憩', a.minute === DEL_MIN ? '自動に戻す' : b.minute === a.minute ? 'なし' : `${b.minute - a.minute}分`]);
   return out;
 }

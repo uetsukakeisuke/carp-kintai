@@ -4,7 +4,7 @@ import { PUNCH_LABEL } from './PunchLog';
 
 export function PunchButtons({ allowed, reClockIn, breaks, disabled, onPunch }: { breaks: boolean; allowed: PunchKind[]; reClockIn: boolean; disabled?: boolean; onPunch: (k: PunchKind) => void }) {
   // 休憩を自動で引く日は、出勤と退勤だけ
-  const kinds: PunchKind[] = breaks ? ['in', 'break_start', 'break_end', 'out'] : ['in', 'out'];
+  const kinds: PunchKind[] = breaks ? ['in', 'break_start', 'break_end', 'out'] : allowed.includes('break_end') ? ['in', 'break_end', 'out'] : ['in', 'out'];
   return (
     <div className="pbtns">
       {kinds.map((k) => (
