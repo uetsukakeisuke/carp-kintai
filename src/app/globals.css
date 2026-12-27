@@ -1432,3 +1432,41 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
   .pstate .stt { font-size: 15px }
   .pstate .sub { font-size: 14px }
 }
+
+@media (max-width: 760px) {
+  .subnav a { flex: 0 0 auto }
+  .subnav a h1 { white-space: nowrap }
+  .shift-ph { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px }
+  .shift-ph .chips { grid-column: 1; grid-row: 1; min-width: 0; flex-wrap: wrap }
+  .shift-ph .shift-shortcuts { grid-column: 2; grid-row: 1; align-self: start }
+  .shift-ph .shift-shortcuts .btn { padding-inline: 8px }
+  .shift-ph .monthnav { grid-column: 1 / -1; grid-row: 2 }
+  .shift-legend-day .shift-key { display: none }
+  .shift-legend .viewtoggle { margin-left: 0 }
+  .shift-today-controls { margin-left: 0; margin-right: auto }
+  .ssum-sp { margin-top: 12px }
+  .attendance-strip .attendance-old-day { display: none }
+  .attendance-strip a { flex: 1 1 0; min-width: 0; width: auto }
+  .attendance-strip { gap: 4px }
+}
+@media (max-width: 360px) {
+  .top-in { padding-inline: 8px !important; gap: 6px; min-width: 0 }
+  .top-in .brand { font-size: 15px; flex-shrink: 0 }
+  .top-in .seg { flex-shrink: 0 }
+  .top-in .seg a { padding-inline: 8px; font-size: 12px }
+  .top-in .who { min-width: 0; flex: 1 1 auto; justify-content: flex-end }
+  .top-in .usermenu { min-width: 0; max-width: 100% }
+  .top-in .usermenu summary { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .shift-ph .chips { grid-column: 1 / -1 }
+  .shift-ph .shift-shortcuts { grid-row: 2; grid-column: 1 / -1 }
+  .shift-ph .monthnav { grid-row: 3 }
+  .area-manage .wrap, .area-me .wrap { padding-inline: 10px }
+  .attendance-date { gap: 5px !important }
+  .attendance-date .btn { padding-inline: 10px }
+}
+@media (max-width: 360px) {
+  .tk-board, .tk-board .tk-sec, .tk-board .tk-add, .tk-board .tk-add-line, .tk-board .tk-add-more { min-width: 0; max-width: 100% }
+  .tk-board .tk-add { grid-template-columns: minmax(0, 1fr) }
+  .tk-board .tk-add-who { min-width: 0; max-width: 100% }
+  .tk-board .tk-text { overflow-wrap: anywhere }
+}

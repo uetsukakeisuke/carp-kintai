@@ -66,7 +66,7 @@ export function ShiftBoard(p: {
   useEffect(() => {
     // 選んだ日を日付の帯の中央に寄せる（ページ全体はスクロールさせない）
     const el = document.getElementById(`ds-${sel}`), box = el?.parentElement;
-    if (el && box) box.scrollTo({ left: el.offsetLeft - box.clientWidth / 2 + el.clientWidth / 2, behavior: 'smooth' });
+    if (el && box) box.scrollTo({ left: box.scrollLeft + el.getBoundingClientRect().left - box.getBoundingClientRect().left - box.clientWidth / 2 + el.clientWidth / 2, behavior: 'auto' });
   }, [sel, view]);
   useEffect(() => {
     if (!pending) return;
@@ -197,20 +197,8 @@ export function ShiftBoard(p: {
           <span className={`savestate${pending ? '' : ' ok'}`} aria-live="polite">{pending ? '保存中…' : '✓ 入力はすべて保存済み'}</span>
           {publishBtn}</div>
       </section>
-      {/* スマホ：1枚にまとめる */}
-      <details className="card ssum-sp only-sp" aria-label="人件費のサマリー">
-        <summary><b>月の人件費・シフト公開</b> <span className="sub">{yen(totals.cost)}／{filled}日</span></summary>
-        <div className="ssum-content">
-        <div className="row" style={{ justifyContent: 'space-between' }}>{pill}<span className={`savestate${pending ? '' : ' ok'}`} aria-live="polite">{pending ? '保存中…' : '✓ 保存済み'}</span></div>
-        <div className="ssum-cost"><b className="num">{yen(totals.cost)}</b><span className="sub">／予算 {yen(budget)}</span><b className={`num ssum-pct ${ratio > 1 ? 'bad-t' : 'ok-t'}`}>{(ratio * 100).toFixed(0)}%</b></div>
-        <div className={`budgetbar${ratio > 1 ? ' over' : ''}`} style={{ marginTop: 0 }}><i style={{ width: `${Math.min(ratio, 1) * 100}%` }} /></div>
-        <div className="ssum-meta"><span>予算超過 <b className={overDays ? 'bad-t' : ''}>{overDays}日</b></span><span>労働 <b>{(totals.work / 60).toFixed(0)}h</b></span><span>希望外 <b className={mis ? 'warn-t' : ''}>{mis}件</b></span><span>入力 <b>{filled}/{nd}日</b></span></div>
-        <div className="ssum-btns">{auto(true)}{importer}{publishBtn}</div>
-        </div>
-      </details>
-
-      <div className="legend">
-        <span><i className="sw hope" />出勤希望</span><span><i className="sw shift" />シフト</span><span><i className="sw warnb" />希望とずれている</span>
+      <div className={`legend shift-legend${view === 'day' ? ' shift-legend-day' : ''}`}>
+        <span className="shift-key"><i className="sw hope" />出勤希望</span><span className="shift-key"><i className="sw shift" />シフト</span><span className="shift-key"><i className="sw warnb" />希望とずれている</span>
         <span className="legend-tools only-pc">{auto()}{importer}</span>
         <div className="shift-today-controls">{todayInMonth && <button className="btn" type="button" onClick={() => showDay(todayD)}>今日</button>}</div>
         <span className="seg viewtoggle" role="group" aria-label="表示の切り替え">
@@ -392,6 +380,18 @@ export function ShiftBoard(p: {
           </div>
         </div>
       </>}
+      {/* スマホ：1枚にまとめる */}
+      <details className="card ssum-sp only-sp" aria-label="人件費のサマリー">
+        <summary><b>月の人件費・シフト公開</b> <span className="sub">{yen(totals.cost)}／{filled}日</span></summary>
+        <div className="ssum-content">
+        <div className="row" style={{ justifyContent: 'space-between' }}>{pill}<span className={`savestate${pending ? '' : ' ok'}`} aria-live="polite">{pending ? '保存中…' : '✓ 保存済み'}</span></div>
+        <div className="ssum-cost"><b className="num">{yen(totals.cost)}</b><span className="sub">／予算 {yen(budget)}</span><b className={`num ssum-pct ${ratio > 1 ? 'bad-t' : 'ok-t'}`}>{(ratio * 100).toFixed(0)}%</b></div>
+        <div className={`budgetbar${ratio > 1 ? ' over' : ''}`} style={{ marginTop: 0 }}><i style={{ width: `${Math.min(ratio, 1) * 100}%` }} /></div>
+        <div className="ssum-meta"><span>予算超過 <b className={overDays ? 'bad-t' : ''}>{overDays}日</b></span><span>労働 <b>{(totals.work / 60).toFixed(0)}h</b></span><span>希望外 <b className={mis ? 'warn-t' : ''}>{mis}件</b></span><span>入力 <b>{filled}/{nd}日</b></span></div>
+        <div className="ssum-btns">{auto(true)}{importer}{publishBtn}</div>
+        </div>
+      </details>
+
       <p className="sub" style={{ marginTop: 12 }}>人件費＝時給×実働時間。実働時間は、6時間超で45分、8時間超で60分の休憩を自動で差し引いた時間です（深夜・残業の割増や交通費は入れていません）。スマレジから取り込んだシフトと、授業のコマで出た希望から「希望どおり」で入れたシフトは、時間帯どおりに数えます（休憩を自動で引かず、「8:45〜10:15・10:30〜12:00」のように分かれた日は間の時間を入れません。分かれた日はマスに点線の印）。</p>
 
       {ed && (() => {

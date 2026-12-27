@@ -23,7 +23,7 @@ export default async function ShiftsPage({ searchParams }: { searchParams: Promi
   const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
   return (
     <>
-      <div className="ph">
+      <div className="ph shift-ph">
         <div className="chips">
           {stores.length > 1 && stores.map((s) => <Link key={s.id} className={`btn${s.id === store.id ? ' primary' : ''}`} href={`/manage/shifts?store=${s.id}&ym=${ym}`}>{s.name}</Link>)}
         </div>

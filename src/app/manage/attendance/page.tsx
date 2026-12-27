@@ -96,8 +96,8 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
         <button className="btn" type="submit">表示</button>
         {d !== now.date && <Link className="btn" href={`/manage/attendance?store=${store?.id}&d=${now.date}`}>今日</Link>}
       </form>
-      <div className="daystrip">
-        {strip.map((k) => <Link key={k} href={`/manage/attendance?store=${store?.id}&d=${k}`} aria-current={k === d ? 'true' : undefined}><b>{Number(k.slice(8))}</b><small>{k === now.date ? '今日' : WD[weekday(k)]}</small></Link>)}
+      <div className="daystrip attendance-strip">
+        {strip.map((k) => <Link key={k} className={k < addDays(now.date, -6) && k !== d ? "attendance-old-day" : undefined} href={`/manage/attendance?store=${store?.id}&d=${k}`} aria-current={k === d ? 'true' : undefined}><b>{Number(k.slice(8))}</b><small>{k === now.date ? '今日' : WD[weekday(k)]}</small></Link>)}
       </div>
       <Findings items={found.filter((f) => f.level !== 'info' || f.date === d)} storeId={store?.id} title="直近2週間の勤怠の自動チェック" />
       {groups.length > 0 && (
