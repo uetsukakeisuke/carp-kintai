@@ -14,7 +14,8 @@ export default async function ShiftsPage({ searchParams }: { searchParams: Promi
   const store = stores.find((s) => s.id === Number(sp.store)) ?? stores[0];
   const now = jstParts().date;
   const [cy, cm] = now.split('-').map(Number);
-  const def = cm === 12 ? `${cy + 1}-01` : `${cy}-${String(cm + 1).padStart(2, '0')}`;
+  const upcoming = cm === 12 ? `${cy + 1}-01` : `${cy}-${String(cm + 1).padStart(2, '0')}`;
+  const def = now.slice(0, 7);
   const ym = /^\d{4}-\d{2}$/.test(sp.ym ?? '') ? sp.ym! : def;
   const [y, m] = ym.split('-').map(Number);
   const [b, slots] = await Promise.all([monthBundle(store.id, y, m), listSlots(store.id, ymd(y, m, 1), ymd(y, m, daysInMonth(y, m)))]);
@@ -22,21 +23,25 @@ export default async function ShiftsPage({ searchParams }: { searchParams: Promi
   const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
   return (
     <>
-      <div className="ph">
+      <div className="ph shift-ph">
         <div className="chips">
           {stores.length > 1 && stores.map((s) => <Link key={s.id} className={`btn${s.id === store.id ? ' primary' : ''}`} href={`/manage/shifts?store=${s.id}&ym=${ym}`}>{s.name}</Link>)}
         </div>
         <span className="grow" />
-        <div className="monthnav">
+        <div className="monthnav shift-monthnav">
           <Link className="btn" href={`/manage/shifts?store=${store.id}&ym=${prev}`} aria-label="前の月">‹</Link>
           <b className="num">{y}年{m}月</b>
           <Link className="btn" href={`/manage/shifts?store=${store.id}&ym=${next}`} aria-label="次の月">›</Link>
+        </div>
+        <div className="shift-shortcuts">
+          <Link className="btn" href={`/manage/shifts?store=${store.id}&ym=${def}`}>今月</Link>
+          <Link className="btn" href={`/manage/shifts?store=${store.id}&ym=${upcoming}`}>来月</Link>
         </div>
       </div>
       <ShiftBoard
         key={`${store.id}-${ym}`}
         store={{ id: store.id, name: store.name, budget: [store.budget_weekday, store.budget_friday, store.budget_weekend] }}
-        year={y} month={m}
+        year={y} month={m} today={now}
         status={b.period?.status ?? 'draft'}
         staff={b.staff.map((s) => ({ id: s.id, name: s.name, employment: s.employment, transport: s.transport_per_day, monthly: s.pay_type === 'monthly' }))}
         rates={b.rates}

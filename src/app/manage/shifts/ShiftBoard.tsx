@@ -38,7 +38,7 @@ const hopeText = (h: { s: number; e: number; parts?: Part[] | null }) => {
 const keepParts = (x: { s: number; e: number; parts?: Part[] | null }) => !!x.parts && x.parts.length > 0 && x.parts[0][0] === x.s && x.parts[x.parts.length - 1][1] === x.e;
 
 export function ShiftBoard(p: {
-  store: { id: number; name: string; budget: number[] }; year: number; month: number; status: string;
+  store: { id: number; name: string; budget: number[] }; year: number; month: number; today: string; status: string;
   staff: Staff[]; rates: Record<string, WageRate[]>; minWages: MinWage[]; drafts: Cell[]; published: Cell[]; hopes: Cell[]; submitted: number[]; budgets: { work_date: string; amount: number }[]; slots?: Slot[];
 }) {
   const router = useRouter();
@@ -53,18 +53,20 @@ export function ShiftBoard(p: {
   const [ed, setEd] = useState<{ staffId: number; d: number; s: number; e: number; had: boolean; parts?: Part[] | null } | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [view, setView] = useState<View>('month');
-  const [sel, setSel] = useState(1);
+  const todayInMonth = p.today.startsWith(`${p.year}-${String(p.month).padStart(2, '0')}-`);
+  const todayD = todayInMonth ? Number(p.today.slice(8)) : 1;
+  const [sel, setSel] = useState(todayD);
   useEffect(() => {
     // スマホは「日ごと」表示から始める（前回の選択を覚えておく）
     let v: string | null = null;
-    try { v = localStorage.getItem('kintai-shift-view'); } catch {}
-    setView(v === 'day' || v === 'week' || v === 'month' ? v : window.innerWidth < 761 ? 'week' : 'month');
-    const t = new Date(); if (t.getFullYear() === p.year && t.getMonth() + 1 === p.month) setSel(t.getDate());
-  }, [p.year, p.month]);
+    try { v = localStorage.getItem(window.innerWidth < 761 ? 'kintai-shift-view-mobile-v2' : 'kintai-shift-view'); } catch {}
+    setView(v === 'day' || v === 'week' || v === 'month' ? v : window.innerWidth < 761 ? 'day' : 'month');
+    setSel(todayD);
+  }, [p.year, p.month, todayD]);
   useEffect(() => {
     // 選んだ日を日付の帯の中央に寄せる（ページ全体はスクロールさせない）
     const el = document.getElementById(`ds-${sel}`), box = el?.parentElement;
-    if (el && box) box.scrollTo({ left: el.offsetLeft - box.clientWidth / 2 + el.clientWidth / 2, behavior: 'smooth' });
+    if (el && box) box.scrollTo({ left: box.scrollLeft + el.getBoundingClientRect().left - box.getBoundingClientRect().left - box.clientWidth / 2 + el.clientWidth / 2, behavior: 'auto' });
   }, [sel, view]);
   useEffect(() => {
     if (!pending) return;
@@ -72,7 +74,7 @@ export function ShiftBoard(p: {
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [pending]);
-  const changeView = (v: View) => { setView(v); try { localStorage.setItem('kintai-shift-view', v); } catch {} };
+  const changeView = (v: View) => { setView(v); try { localStorage.setItem(window.innerWidth < 761 ? 'kintai-shift-view-mobile-v2' : 'kintai-shift-view', v); } catch {} };
   const showDay = (d: number) => { setSel(d); changeView('day'); };
   const days = Array.from({ length: nd }, (_, i) => i + 1);
 
@@ -195,18 +197,10 @@ export function ShiftBoard(p: {
           <span className={`savestate${pending ? '' : ' ok'}`} aria-live="polite">{pending ? '保存中…' : '✓ 入力はすべて保存済み'}</span>
           {publishBtn}</div>
       </section>
-      {/* スマホ：1枚にまとめる */}
-      <section className="card ssum-sp only-sp" aria-label="人件費のサマリー">
-        <div className="row" style={{ justifyContent: 'space-between' }}>{pill}<span className={`savestate${pending ? '' : ' ok'}`} aria-live="polite">{pending ? '保存中…' : '✓ 保存済み'}</span></div>
-        <div className="ssum-cost"><b className="num">{yen(totals.cost)}</b><span className="sub">／予算 {yen(budget)}</span><b className={`num ssum-pct ${ratio > 1 ? 'bad-t' : 'ok-t'}`}>{(ratio * 100).toFixed(0)}%</b></div>
-        <div className={`budgetbar${ratio > 1 ? ' over' : ''}`} style={{ marginTop: 0 }}><i style={{ width: `${Math.min(ratio, 1) * 100}%` }} /></div>
-        <div className="ssum-meta"><span>予算超過 <b className={overDays ? 'bad-t' : ''}>{overDays}日</b></span><span>労働 <b>{(totals.work / 60).toFixed(0)}h</b></span><span>希望外 <b className={mis ? 'warn-t' : ''}>{mis}件</b></span><span>入力 <b>{filled}/{nd}日</b></span></div>
-        <div className="ssum-btns">{auto(true)}{importer}{publishBtn}</div>
-      </section>
-
-      <div className="legend">
-        <span><i className="sw hope" />出勤希望</span><span><i className="sw shift" />シフト</span><span><i className="sw warnb" />希望とずれている</span>
+      <div className={`legend shift-legend${view === 'day' ? ' shift-legend-day' : ''}`}>
+        <span className="shift-key"><i className="sw hope" />出勤希望</span><span className="shift-key"><i className="sw shift" />シフト</span><span className="shift-key"><i className="sw warnb" />希望とずれている</span>
         <span className="legend-tools only-pc">{auto()}{importer}</span>
+        <div className="shift-today-controls">{todayInMonth && <button className="btn" type="button" onClick={() => showDay(todayD)}>今日</button>}</div>
         <span className="seg viewtoggle" role="group" aria-label="表示の切り替え">
           {(['day', 'week', 'month'] as const).map((v) => <a key={v} href="#" onClick={(e) => { e.preventDefault(); changeView(v); }} aria-current={view === v ? 'page' : undefined}>{{ day: '日', week: '週', month: '月' }[v]}</a>)}
         </span>
@@ -247,7 +241,20 @@ export function ShiftBoard(p: {
                   ))}
                 </div>
               ) : null}
-              <div className="bars" role="list">
+              <div className="only-sp roster">
+                <h3>登録シフト <span className="sub">（{status === 'published' ? '公開済み' : '下書き含む'}）</span></h3>
+                {!people.some(x => x.sh) && <p className="sub">シフトはまだありません</p>}
+                {people.filter(x => x.sh).map(({ st, sh, h }) => (
+                  <button key={st.id} type="button" className="roster-person" onClick={() => open(st.id, d)} aria-label={`${st.name} ${p.month}月${d}日 編集`}>
+                    <span><b>{st.name}</b><strong className="num">{partsText(partsOf({ start: sh!.s, end: sh!.e, parts: sh!.parts }))}</strong>{mismatch(st.id, d) && <small className="warn-t">希望と異なる{h ? `：${hopeText(h)}` : ''}</small>}</span><span className="roster-edit">編集 ›</span>
+                  </button>
+                ))}
+                {people.some(x => !x.sh && x.h) && <><h3>出勤希望のみ（未割当）</h3>{people.filter(x => !x.sh && x.h).map(({ st, h }) => (
+                  <button key={st.id} className="roster-person roster-hope" type="button" onClick={() => open(st.id, d)}><span><b>{st.name}</b><strong>{hopeText(h!)}</strong></span><span className="roster-edit">追加 ＋</span></button>
+                ))}</>}
+                {people.some(x => !x.sh && !x.h) && <details className="roster-more"><summary>ほかのスタッフに追加（{people.filter(x => !x.sh && !x.h).length}人）</summary>{people.filter(x => !x.sh && !x.h).map(({ st }) => <button key={st.id} type="button" className="roster-person" onClick={() => open(st.id, d)}><b>{st.name}</b><span className="roster-edit">追加 ＋</span></button>)}</details>}
+              </div>
+              <div className="bars only-pc" role="list">
                 <div className="bars-axis" aria-hidden><span />{<div>{ticks.map((h) => <i key={h} style={{ left: `${pct(h * 60)}%` }}>{h}</i>)}</div>}</div>
                 {people.map(({ st, sh, h }) => (
                   <button key={st.id} type="button" role="listitem" className={`barrow${sh ? ' on' : ''}${mismatch(st.id, d) ? ' mis' : ''}`} onClick={() => open(st.id, d)} aria-label={`${st.name} ${p.month}月${d}日`}>
@@ -260,7 +267,7 @@ export function ShiftBoard(p: {
                   </button>
                 ))}
               </div>
-              <p className="sub" style={{ margin: 0 }}>名前の行を押すと、その人のこの日のシフトを入力できます。</p>
+              <p className="sub only-pc" style={{ margin: 0 }}>名前の行を押すと、その人のこの日のシフトを入力できます。</p>
             </div>
           </div>
         );
@@ -373,6 +380,18 @@ export function ShiftBoard(p: {
           </div>
         </div>
       </>}
+      {/* スマホ：1枚にまとめる */}
+      <details className="card ssum-sp only-sp" aria-label="人件費のサマリー">
+        <summary><b>月の人件費・シフト公開</b> <span className="sub">{yen(totals.cost)}／{filled}日</span></summary>
+        <div className="ssum-content">
+        <div className="row" style={{ justifyContent: 'space-between' }}>{pill}<span className={`savestate${pending ? '' : ' ok'}`} aria-live="polite">{pending ? '保存中…' : '✓ 保存済み'}</span></div>
+        <div className="ssum-cost"><b className="num">{yen(totals.cost)}</b><span className="sub">／予算 {yen(budget)}</span><b className={`num ssum-pct ${ratio > 1 ? 'bad-t' : 'ok-t'}`}>{(ratio * 100).toFixed(0)}%</b></div>
+        <div className={`budgetbar${ratio > 1 ? ' over' : ''}`} style={{ marginTop: 0 }}><i style={{ width: `${Math.min(ratio, 1) * 100}%` }} /></div>
+        <div className="ssum-meta"><span>予算超過 <b className={overDays ? 'bad-t' : ''}>{overDays}日</b></span><span>労働 <b>{(totals.work / 60).toFixed(0)}h</b></span><span>希望外 <b className={mis ? 'warn-t' : ''}>{mis}件</b></span><span>入力 <b>{filled}/{nd}日</b></span></div>
+        <div className="ssum-btns">{auto(true)}{importer}{publishBtn}</div>
+        </div>
+      </details>
+
       <p className="sub" style={{ marginTop: 12 }}>人件費＝時給×実働時間。実働時間は、6時間超で45分、8時間超で60分の休憩を自動で差し引いた時間です（深夜・残業の割増や交通費は入れていません）。スマレジから取り込んだシフトと、授業のコマで出た希望から「希望どおり」で入れたシフトは、時間帯どおりに数えます（休憩を自動で引かず、「8:45〜10:15・10:30〜12:00」のように分かれた日は間の時間を入れません。分かれた日はマスに点線の印）。</p>
 
       {ed && (() => {
