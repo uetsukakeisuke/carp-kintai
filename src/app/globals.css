@@ -1376,3 +1376,59 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
 .cr-row .cr-time { grid-column: 1 / -1 } .cr-row .cr-del { grid-column: 1 / -1; justify-self: start }
 .cr-time .sel { min-width: 80px; min-height: 40px }
 @media (max-width: 640px) { .cr-head { flex-wrap: wrap } .cr-head > p { flex: 1 1 100% } }
+
+/* スマホで管理する：今日の配置・予定・勤怠を大きい操作領域で */
+.shift-shortcuts { display: flex; gap: 6px }
+.ssum-content { display: grid; gap: 8px; padding-top: 10px }
+.ssum-sp > summary { cursor: pointer; line-height: 1.5; overflow-wrap: anywhere }
+.shift-today-controls { display: flex; margin-left: auto }
+.tk-add-details { display: grid; gap: 8px }
+@media (max-width: 760px) {
+  .area-manage .btn, .area-me .btn, .shift-shortcuts .btn { min-height: 44px; font-size: 14px }
+  .in, .sel, textarea { font-size: 16px !important }
+  .monthnav, .ph { flex-wrap: wrap }
+  .shift-monthnav { flex: 1 1 auto; justify-content: center }
+  .ssum-sp.only-sp { display: block; padding: 10px 12px }
+  .ssum-sp > summary { min-height: 36px; padding: 6px 0; font-size: 14px }
+  .roster { display: grid; gap: 8px; margin: 12px 0 }
+  .roster h3 { font-size: 15px; margin: 10px 0 1px }
+  .roster-person { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 76px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; text-align: left; color: var(--ink); font: inherit; cursor: pointer }
+  .roster-person > span:first-child { min-width: 0; overflow-wrap: anywhere }
+  .roster-person b { font-size: 16px; display: block }
+  .roster-person strong { font-size: 18px; display: block; margin-top: 4px; color: var(--accent); line-height: 1.35 }
+  .roster-person small { display: block; font-size: 13px; line-height: 1.4 }
+  .roster-hope { background: var(--surface-2) }
+  .roster-edit { font-size: 14px; font-weight: 700; color: var(--accent); flex-shrink: 0 }
+  .roster-more summary { min-height: 44px; padding: 12px 2px; cursor: pointer; font-size: 14px }
+  .roster-more button { margin-bottom: 6px; min-height: 52px }
+  .daymoney { flex-wrap: wrap; gap: 6px 10px }
+  .legend .viewtoggle a { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; min-width: 44px }
+  .tk-add-line { flex-wrap: wrap }
+  .tk-add-line .tk-add-t { flex: 1 1 100%; width: 100%; min-height: 48px }
+  .tk-add-line .btn { min-height: 44px }
+  .tk-add-line .btn.primary { flex: 1 }
+  .tk-add-more { flex-wrap: wrap }
+  .tk-add-more .sel { flex: 1 1 160px }
+  .tk-add-at { flex: 1 1 105px }
+  .tk-note, .tk-prog { font-size: 15px; line-height: 1.7; overflow-wrap: anywhere }
+  .tk-board .tk-edit, .tk-board .tk-part-btn { min-height: 44px; padding: 6px 10px; font-size: 14px }
+  .tk-form .tk-drop { display: none }
+  .attendance-date { flex-wrap: wrap }
+  .attendance-date input[type=date] { flex: 1; min-width: 130px; max-width: 100%; min-height: 44px }
+  .attendance-list tr { padding: 12px 14px !important }
+  .attendance-list td.head { font-size: 18px !important }
+  .attendance-list td { min-width: 0; font-size: 15px; padding: 7px 0 !important; overflow-wrap: anywhere }
+  .attendance-list td.acts .btn { min-height: 44px; font-size: 15px }
+}
+@media (max-width: 760px) {
+  .dayview, .daycard { grid-template-columns: minmax(0, 1fr); min-width: 0 }
+  .dstrip { max-width: 100%; min-width: 0 }
+  .tk-mobile-submit.only-sp { display: inline-flex; width: 100% }
+  .tk-add-line .tk-add-t { flex: 1 1 0; width: auto }
+  .tk-add-line .tk-clip { flex: 0 0 44px }
+  .tk-cb { width: 30px; height: 30px; margin-top: 5px }
+  .pbtn { min-height: 78px; font-size: 22px }
+  .pstate { flex-wrap: wrap; gap: 8px }
+  .pstate .stt { font-size: 15px }
+  .pstate .sub { font-size: 14px }
+}

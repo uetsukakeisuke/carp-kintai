@@ -88,6 +88,17 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   return (
     <>
       <AttendanceTabs active="day" store={store?.id} />
+      <form className="row attendance-date" style={{ gap: 8, marginBottom: 8 }} action="/manage/attendance">
+        <input type="hidden" name="store" value={store?.id} />
+        <Link className="btn" href={`/manage/attendance?store=${store?.id}&d=${addDays(d, -1)}`} aria-label="前の日">‹</Link>
+        <input className="in" type="date" name="d" defaultValue={d} max={now.date} aria-label="日付" />
+        <Link className="btn" href={`/manage/attendance?store=${store?.id}&d=${addDays(d, 1)}`} aria-label="次の日">›</Link>
+        <button className="btn" type="submit">表示</button>
+        {d !== now.date && <Link className="btn" href={`/manage/attendance?store=${store?.id}&d=${now.date}`}>今日</Link>}
+      </form>
+      <div className="daystrip">
+        {strip.map((k) => <Link key={k} href={`/manage/attendance?store=${store?.id}&d=${k}`} aria-current={k === d ? 'true' : undefined}><b>{Number(k.slice(8))}</b><small>{k === now.date ? '今日' : WD[weekday(k)]}</small></Link>)}
+      </div>
       <Findings items={found.filter((f) => f.level !== 'info' || f.date === d)} storeId={store?.id} title="直近2週間の勤怠の自動チェック" />
       {groups.length > 0 && (
         <>
@@ -112,16 +123,6 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
         {stores.length > 1 && stores.map((s) => <Link key={s.id} className={`btn${s.id === store?.id ? ' primary' : ''}`} href={`/manage/attendance?store=${s.id}&d=${d}`}>{s.name}</Link>)}
       </div>
       {faceChecks.length > 0 && <div className="banner warn"><span><b>顔の確認が必要な打刻が{faceChecks.length}件あります（直近2週間）。</b>　顔が一致しなかった、顔なしで打刻した、または端末で顔を登録し直したものです。押すとその日に移ります：{faceChecks.slice(0, 8).map((x, i) => <span key={i}>{i ? '、' : ''}<Link href={`/manage/attendance?store=${store?.id}&d=${x.date}`}>{x.name} {dateLabel(x.date)}</Link></span>)}{faceChecks.length > 8 ? ' ほか' : ''}</span></div>}
-      <form className="row" style={{ gap: 8, marginBottom: 8 }} action="/manage/attendance">
-        <input type="hidden" name="store" value={store?.id} />
-        <Link className="btn" href={`/manage/attendance?store=${store?.id}&d=${addDays(d, -1)}`} aria-label="前の日">‹</Link>
-        <input className="in" type="date" name="d" defaultValue={d} max={now.date} aria-label="日付" />
-        <Link className="btn" href={`/manage/attendance?store=${store?.id}&d=${addDays(d, 1)}`} aria-label="次の日">›</Link>
-        <button className="btn" type="submit">表示</button>
-      </form>
-      <div className="daystrip">
-        {strip.map((k) => <Link key={k} href={`/manage/attendance?store=${store?.id}&d=${k}`} aria-current={k === d ? 'true' : undefined}><b>{Number(k.slice(8))}</b><small>{k === now.date ? '今日' : WD[weekday(k)]}</small></Link>)}
-      </div>
       {d === now.date && <div style={{ marginBottom: 14 }}><NowWorking initial={nowBoard} /></div>}
       <section className="summary s4">
         <div className="card"><div className="k">{dateLabel(d)}の実績人件費{d === now.date ? '（現在まで）' : ''}</div><div className="big num">{yen(totalCost)}<small>／予定 {yen(totalPlan)}</small></div></div>
@@ -129,7 +130,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
         <div className="card"><div className="k">退勤の打刻なし</div><div className={`mid num ${rows.some((r) => r.sum.state === 'missing') ? 'bad-t' : 'ok-t'}`}>{rows.filter((r) => r.sum.state === 'missing').length}件</div></div>
         <div className="card"><div className="k">未出勤</div><div className={`mid num ${rows.some((r) => r.sum.state === 'absent') ? 'warn-t' : 'ok-t'}`}>{rows.filter((r) => r.sum.state === 'absent').length}人</div></div>
       </section>
-      <div className="grid-wrap"><table className="tbl stack dense" style={{ minWidth: 760 }}>
+      <div className="grid-wrap"><table className="tbl stack attendance-list" style={{ minWidth: 760 }}>
         <thead><tr><th>スタッフ</th><th>予定</th><th>打刻</th><th>休憩</th><th>実働</th><th>状態</th><th>人件費</th><th /></tr></thead>
         <tbody>
           {rows.map(({ s, ps, sh, sum, cost, flags }) => (

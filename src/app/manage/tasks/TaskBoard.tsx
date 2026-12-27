@@ -98,7 +98,7 @@ export function TaskBoard(p: { storeId: number; date: string; today: string; ite
   );
   const add = (staffId: number | null, v: NewTask, done: () => void) =>
     run(async () => {
-      const r = await addTaskAction({ storeId: p.storeId, date: p.date, staffId, kind: v.kind, title: v.title, note: null, atMin: toMin(v.at) });
+      const r = await addTaskAction({ storeId: p.storeId, date: p.date, staffId, kind: v.kind, title: v.title, note: v.note.trim() || null, atMin: toMin(v.at) });
       if (!r.ok || !v.files.length || !r.id) return r;
       const f = await addTaskFilesAction(r.id, formOf(v.files));
       return f.ok ? { ok: true as const, message: `追加しました（添付${v.files.length}件）` } : { ok: false as const, error: `予定は追加しましたが、添付できませんでした：${f.error}` };
@@ -128,7 +128,7 @@ export function TaskBoard(p: { storeId: number; date: string; today: string; ite
         </section>
       )}
 
-      <p className="sub tk-hint">📎 画像・PDFは、入力欄に<b>貼り付け</b>（右クリック→貼り付け／Ctrl+V）や<b>ドラッグ＆ドロップ</b>でも付けられます。</p>
+      <p className="sub tk-hint only-pc">📎 画像・PDFは、入力欄に<b>貼り付け</b>（右クリック→貼り付け／Ctrl+V）や<b>ドラッグ＆ドロップ</b>でも付けられます。</p>
       <section className="card tk-sec">
         <div className="tk-sh"><b>全体</b><span className="sub">その日に出勤する人みんなに見えます</span></div>
         {lines(list(null))}
@@ -155,12 +155,13 @@ export function TaskBoard(p: { storeId: number; date: string; today: string; ite
 }
 
 /** 追加の1行：内容を入れると種類・時刻が出る。Enterでも追加 */
-type NewTask = { title: string; kind: 'task' | 'note'; at: string; files: File[] };
+type NewTask = { title: string; note: string; kind: 'task' | 'note'; at: string; files: File[] };
 function AddRow({ placeholder, onAdd, busy, extra }: {
   placeholder: string; busy: boolean; extra?: React.ReactNode;
   onAdd: (v: NewTask, done: () => void) => void;
 }) {
   const [title, setTitle] = useState('');
+  const [note, setNote] = useState('');
   const [kind, setKind] = useState<'task' | 'note'>('task');
   const [at, setAt] = useState('');
   const [files, setFiles] = useState<File[]>([]);
@@ -168,7 +169,7 @@ function AddRow({ placeholder, onAdd, busy, extra }: {
   const [reading, setReading] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const submit = () => { if (title.trim()) onAdd({ title, kind, at, files }, () => { setTitle(''); setAt(''); setKind('task'); setFiles([]); setErr(null); ref.current?.focus(); }); };
+  const submit = () => { if (title.trim()) onAdd({ title, note, kind, at, files }, () => { setTitle(''); setNote(''); setAt(''); setKind('task'); setFiles([]); setErr(null); ref.current?.focus(); }); };
   const [over, setOver] = useState(false);
   const pick = async (l: FileList | File[] | null) => {
     setReading(true);
@@ -192,7 +193,7 @@ function AddRow({ placeholder, onAdd, busy, extra }: {
           <span aria-hidden="true">📎</span><span className="sr">画像・PDFを付ける</span>
           <input ref={fileRef} type="file" accept={ACCEPT} multiple hidden onChange={(e) => pick(e.target.files)} />
         </label>
-        <button className="btn primary" type="submit" disabled={busy || reading || !title.trim()}>追加</button>
+        <button className="btn primary only-pc" type="submit" disabled={busy || reading || !title.trim()}>追加</button>
       </div>
       {(files.length > 0 || reading || err) && (
         <div className="tk-pend">
@@ -206,13 +207,17 @@ function AddRow({ placeholder, onAdd, busy, extra }: {
         </div>
       )}
       {title.trim() && (
+        <div className="tk-add-details">
+        <label className="field"><span>詳しい内容（任意）</span><textarea className="in" rows={3} value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} placeholder="手順や注意事項など" /></label>
         <div className="tk-add-more">
           <select className="sel" value={kind} onChange={(e) => setKind(e.target.value as 'task' | 'note')} aria-label="種類">
             <option value="task">作業（終わったらチェック）</option><option value="note">予定・連絡（チェックなし）</option>
           </select>
           <input className="in tk-add-at" type="time" value={at} onChange={(e) => setAt(e.target.value)} aria-label="時刻（なくてもよい）" step={300} />
         </div>
+        </div>
       )}
+      <button className="btn primary tk-mobile-submit only-sp" type="submit" disabled={busy || reading || !title.trim()}>追加する</button>
     </form>
   );
 }
