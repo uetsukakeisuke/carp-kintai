@@ -137,11 +137,14 @@ async function grant(staffId: number) {
     insert into slip_unlocks (token_hash, staff_id, expires_at) values (${hash(token)}, ${staffId}, ${new Date(Date.now() + UNLOCK_MIN * 60000)})`;
   (await cookies()).set(SLIP_COOKIE, token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/', maxAge: UNLOCK_MIN * 60 });
 }
-export async function slipUnlocked(staffId: number) {
+export async function slipUnlockExpiry(staffId: number) {
   const t = (await cookies()).get(SLIP_COOKIE)?.value;
-  if (!t) return false;
-  const [r] = await sql`select 1 from slip_unlocks where token_hash = ${hash(t)} and staff_id = ${staffId} and expires_at > now()`;
-  return !!r;
+  if (!t) return null;
+  const [r] = await sql<{expires_at: Date}[]>`select expires_at from slip_unlocks where token_hash = ${hash(t)} and staff_id = ${staffId} and expires_at > now()`;
+  return r?.expires_at ?? null;
+}
+export async function slipUnlocked(staffId: number) {
+  return !!(await slipUnlockExpiry(staffId));
 }
 export async function lockSlips() {
   const jar = await cookies();
