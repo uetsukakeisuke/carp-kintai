@@ -14,7 +14,7 @@ export async function GET(req: Request) {
   const [y, m] = ym.split('-').map(Number);
   // 経費精算・旅費精算は上塚さん（管理者）が出力したときだけ中身を入れる。店長が出力したときは空の用紙
   const b = await reportBundle(y, m, u.role === 'admin');
-  const bytes = await buildReportXlsx(b.rows, b.header, b.sheets);
+  const bytes = await buildReportXlsx(b.rows, b.header, b.sheets, b.staffExpenses);
   await audit(u.id, 'report_export', { ym, rows: b.rows.length });
   return xlsxResponse(bytes, b.names.file);
 }

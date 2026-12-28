@@ -511,6 +511,7 @@ export async function setSlipPinAction(pin: string): Promise<Result> {
   const r = await setSlipPin(u.id, String(pin));
   if (!r.ok) return r;
   revalidatePath('/me/payslips');
+  revalidatePath('/me/expenses');
   return { ok: true, message: '暗証番号を決めました' };
 }
 export async function unlockSlipsAction(pin: string): Promise<Result> {
@@ -518,12 +519,14 @@ export async function unlockSlipsAction(pin: string): Promise<Result> {
   const r = await unlockSlips(u.id, String(pin));
   if (!r.ok) return r;
   revalidatePath('/me/payslips');
+  revalidatePath('/me/expenses');
   return { ok: true };
 }
 export async function lockSlipsAction(): Promise<Result> {
   await requireUser();
   await lockSlips();
   revalidatePath('/me/payslips');
+  revalidatePath('/me/expenses');
   return { ok: true, message: '明細を閉じました' };
 }
 export async function resetSlipPinAction(staffId: number): Promise<Result> {

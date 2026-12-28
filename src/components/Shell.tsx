@@ -10,6 +10,7 @@ export const STAFF_NAV: NavItem[] = [
   { href: '/me/hopes', label: 'シフト希望', short: '希望', icon: '✎' },
   { href: '/me/shifts', label: 'みんなのシフト', short: 'シフト表', icon: '☰' },
   { href: '/me/payslips', label: '給与明細', short: '明細', icon: '¥' },
+  { href: '/me/expenses', label: '経費精算', short: '経費', icon: '▤' },
   { href: '/me/settings', label: '設定', icon: '⚙' },
 ];
 // 管理：使う場面ごとにまとめる。PC は上のタブ、スマホは下のバー（よく使う4つ＋その他）。
@@ -27,6 +28,7 @@ export const MANAGE_NAV: NavItem[] = [
   { href: '/manage/report', label: '給与・経費', bottom: false, pages: [
     { href: '/manage/report', label: '給与報告フォーム' },
     { href: '/manage/expenses', label: '経費・旅費精算', admin: true },
+    { href: '/manage/staff-expenses', label: 'スタッフ立替経費', admin: true },
     { href: '/manage/payslips', label: '給与明細' },
   ] },
   { href: '/manage/orders', label: '京都工房', bottom: false, admin: true, pages: [{ href: '/manage/orders', label: '受発注の報告' }] },
@@ -35,7 +37,7 @@ export const MANAGE_NAV: NavItem[] = [
     { href: '/manage/notify', label: '通知（LINE・スマホ）', admin: true },
     { href: '/manage/api', label: '外部連携（APIキー）', admin: true },
   ] },
-  { href: '/manage/more', label: 'その他', icon: '⋯', tab: false, also: ['/manage/report', '/manage/expenses', '/manage/payslips', '/manage/orders', '/manage/settings', '/manage/notify', '/manage/api'] },
+  { href: '/manage/more', label: 'その他', icon: '⋯', tab: false, also: ['/manage/report', '/manage/expenses', '/manage/staff-expenses', '/manage/payslips', '/manage/orders', '/manage/settings', '/manage/notify', '/manage/api'] },
 ];
 
 export function Shell({ user, manager, area, badges, children }: {

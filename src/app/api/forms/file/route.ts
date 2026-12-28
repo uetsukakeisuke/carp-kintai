@@ -12,7 +12,7 @@ export async function GET(req: Request) {
   const ym = new URL(req.url).searchParams.get('ym') ?? '';
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) return NextResponse.json({ ok: false, error: '対象月が正しくありません' }, { status: 400 });
   const b = await reportBundle(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), true);
-  const bytes = await buildReportXlsx(b.rows, b.header, b.sheets);
+  const bytes = await buildReportXlsx(b.rows, b.header, b.sheets, b.staffExpenses);
   const res = xlsxResponse(bytes, b.names.file);
   res.headers.set('x-form-hash', b.hash);
   return res;

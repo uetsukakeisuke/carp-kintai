@@ -6,6 +6,8 @@ import { reportGross } from '@/lib/calc';
 import { jstParts, yen, dateLabel, daysInMonth } from '@/lib/time';
 import { sql } from '@/lib/db';
 import { expenseTotals, formNames, travelHasContent, travelTotals } from '@/lib/expenses';
+import { approvedClaims, claimsReady } from '@/lib/staff-expenses-data';
+import { claimSummary } from '@/lib/staff-expenses';
 import { expenseSecret, formSync, monthData, type FormResult } from '@/lib/expenses-data';
 import { gasFormsScript } from '@/lib/gas-forms';
 import { ScriptBox } from '../payslips/PayslipAdmin';
@@ -26,11 +28,13 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
   const now = jstParts().date;
   const ym = /^\d{4}-\d{2}$/.test(sp.ym ?? '') ? sp.ym! : now.slice(0, 7);
   const [y, m] = ym.split('-').map(Number);
-  const [{ rows, warnings, header }, [{ report_email }], exp, sync, found] = await Promise.all([
+  const expensesReady=admin&&await claimsReady();
+  const [{ rows, warnings, header }, [{ report_email }], exp, sync, claims, found] = await Promise.all([
     reportData(y, m),
     sql<{ report_email: string }[]>`select report_email from settings where id = 1`,
-    admin ? monthData(ym).catch(() => null) : Promise.resolve(null),
+    admin ? monthData(ym) : Promise.resolve(null),
     admin ? formSync().catch(() => null) : Promise.resolve(null),
+    expensesReady ? approvedClaims(ym) : Promise.resolve([]),
     anomaliesFor(null, `${ym}-01`, `${ym}-${String(daysInMonth(y, m)).padStart(2, '0')}`),
   ]);
   // 給与計算の前に見るもの：8時間超と、直す必要のあるもの・確認するもの（参考は除く）
@@ -47,6 +51,7 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
   const total = rows.reduce((a, r) => a + reportGross(r), 0);
   const hm = (x: number) => `${Math.floor(x / 60)}時間${String(x % 60).padStart(2, '0')}分`;
   const names = formNames(ym, header.payD);
+  const staffExpense = claimSummary(claims);
   const cash = exp ? expenseTotals(exp.items).total : 0;
   const travel = exp?.travel && travelHasContent(exp.travel) ? travelTotals(exp.travel).net : 0;
   const mine = sync?.results.find((r) => r.ym === ym);
@@ -81,7 +86,8 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
           <div><span>給与（アルバイト）</span><b>{new Set(rows.map((r) => r.name)).size}人・{yen(total)}</b></div>
           {admin && <div><span>現金経費精算</span><b>{yen(cash)}</b></div>}
           {admin && <div><span>旅費精算</span><b>{yen(travel)}</b></div>}
-          <div><span>入っているシート</span><b className="rp-sheets">給与報告・現金経費精算・旅費精算</b></div>
+          {admin && <div><span>スタッフ立替精算（給与と別）</span><b>{expensesReady?yen(staffExpense.reimbursement):'準備中'}</b><Link href={'/manage/staff-expenses?ym='+ym}>申請確認</Link></div>}
+          <div><span>入っているシート</span><b className="rp-sheets">給与報告・現金経費精算・旅費精算{expensesReady?'・スタッフ立替経費':''}</b></div>
         </div>
         {admin ? (
           <p className="sub" style={{ margin: 0 }}>
