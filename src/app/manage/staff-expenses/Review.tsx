@@ -1,6 +1,6 @@
 'use client';
 import { useState,useTransition } from 'react';
-import { decideReceiptAction, markReceiptSettledAction } from './actions';
+import { decideReceiptAction, markReceiptSettledAction, revokeReceiptApprovalAction } from './actions';
 export function Review({id,month,company,duplicate}:{id:number;month:string;company:boolean;duplicate?:boolean}){
  const [busy,start]=useTransition(),[reason,setReason]=useState(''),[err,setErr]=useState(''),[seen,setSeen]=useState(false);
  function act(d:'approved'|'rejected'){setErr('');start(async()=>{try{const r=await decideReceiptAction(id,d,month,reason,seen);if(!r.ok)setErr(r.error??'処理できませんでした')}catch{setErr('処理結果を確認してから再試行してください')}})}
@@ -20,4 +20,12 @@ export function Settle({id}:{id:number}){
  <label><input type="checkbox" checked={checked} onChange={e=>setChecked(e.target.checked)}/> 銀行明細で支払済みと照合した</label>
  <input aria-label="支払照合メモ" placeholder="支払日・照合メモ（口座番号等不要）" value={memo} onChange={e=>setMemo(e.target.value)} maxLength={200} style={{display:'block',width:'100%',minHeight:44}}/>
  <button className="btn" disabled={!checked||!memo.trim()||busy} onClick={()=>start(async()=>{const r=await markReceiptSettledAction(id,memo,checked);if(!r.ok)setErr(r.error??'確認できませんでした')})}>支払確認済みにする</button>{err&&<p className="err" role="alert">{err}</p>}</details>;
+}
+
+export function Revoke({id}:{id:number}){
+ const [busy,start]=useTransition(),[checked,setChecked]=useState(false),[memo,setMemo]=useState(''),[err,setErr]=useState('');
+ return <details style={{marginTop:12}}><summary>未払いの立替承認を取り消す</summary>
+ <label><input type="checkbox" checked={checked} onChange={e=>setChecked(e.target.checked)}/> まだ支払っていないことを確認した</label>
+ <input aria-label="承認取消理由" placeholder="承認取消理由" value={memo} onChange={e=>setMemo(e.target.value)} maxLength={300} style={{display:'block',width:'100%',minHeight:44}}/>
+ <button className="btn" disabled={!checked||!memo.trim()||busy} onClick={()=>start(async()=>{try{const r=await revokeReceiptApprovalAction(id,memo,checked);if(!r.ok)setErr(r.error??'取消できませんでした')}catch{setErr('処理結果を確認してください')}})}>立替承認を取り消す</button>{err&&<p className="err" role="alert">{err}</p>}</details>;
 }

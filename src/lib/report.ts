@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { recalcOnLoad, writeCells, type CellValue } from './xlsx';
 import { formNames, reportSheets, type SheetCells } from './expenses';
 import { monthData } from './expenses-data';
-import { approvedClaims, claimsReady, legacyConflicts } from './staff-expenses-data';
+import { approvedClaims, claimsReady, legacyConflicts, lateClaimConflicts } from './staff-expenses-data';
 import { addStaffExpenseSheet } from './staff-expense-xlsx';
 import type { Claim } from './staff-expenses';
 import { sql } from './db';
@@ -91,6 +91,7 @@ export async function reportBundle(year: number, month: number, withExpenses: bo
   ]);
   // 既存の経費と立替承認の重複は出力前にも検出。金額を二重精算しない。
   if ((await legacyConflicts(claims)).length>0) throw new Error('スタッフ立替精算と既存経費に重複があります。管理者が確認してください。');
+  if ((await lateClaimConflicts(claims)).length>0) throw new Error('後着の会社払い・承認済み申請に重複候補があります。スタッフ立替経費で解消してから出力してください。');
   const staffExpenses = ready ? {month:ym,claims} : undefined;
   const sheets: SheetCells[] = reportSheets(ym, exp?.month ?? null, exp?.items ?? [], exp?.travel ?? null);
   tplHash ??= createHash('sha256').update(await readFile(join(process.cwd(), TEMPLATE))).digest('hex').slice(0, 12);

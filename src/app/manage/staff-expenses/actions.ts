@@ -1,6 +1,6 @@
 'use server';
 import { requireAdmin } from '@/lib/auth';
-import { decideClaim, markClaimSettled } from '@/lib/staff-expenses-data';
+import { decideClaim, markClaimSettled, revokeClaimApproval } from '@/lib/staff-expenses-data';
 import { revalidatePath } from 'next/cache';
 export async function decideReceiptAction(id:number,decision:'approved'|'rejected',month:string,reason:string,reviewed:boolean){
  const u=await requireAdmin();
@@ -14,5 +14,11 @@ export async function decideReceiptAction(id:number,decision:'approved'|'rejecte
 export async function markReceiptSettledAction(id:number,ref:string,checked:boolean){
  const u=await requireAdmin();if(!Number.isSafeInteger(id)||id<=0||checked!==true)return {ok:false,error:'実際の振込を確認してください'};
  const r=await markClaimSettled(u.id,id,String(ref));
+ if(r.ok){revalidatePath('/manage/staff-expenses');revalidatePath('/manage/report');revalidatePath('/me/expenses')}return r;
+}
+
+export async function revokeReceiptApprovalAction(id:number,reason:string,checked:boolean){
+ const u=await requireAdmin();if(!Number.isSafeInteger(id)||id<=0||checked!==true)return {ok:false,error:'未払いであることを確認してください'};
+ const r=await revokeClaimApproval(u.id,id,String(reason));
  if(r.ok){revalidatePath('/manage/staff-expenses');revalidatePath('/manage/report');revalidatePath('/me/expenses')}return r;
 }
