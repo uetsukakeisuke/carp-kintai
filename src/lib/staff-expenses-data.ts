@@ -68,6 +68,13 @@ export async function decideClaim(adminId:number,id:number,decision:'approved'|'
  });
 }
 
+/** Company-paid claims received after approval also block reimbursement export. */
+export async function lateClaimConflicts(claims:Claim[]){
+ const ids=claims.filter(c=>c.payment_kind==='personal'&&!c.settled_at).map(c=>c.id);
+ if(!ids.length)return [];
+ return sql<{id:number}[]>`select c.id::int from staff_expense_claims c where c.id=any(${ids}::bigint[]) and exists(select 1 from staff_expense_claims d where d.id<>c.id and (d.status='approved' or (d.status='pending' and d.payment_kind='company')) and d.receipt_date=c.receipt_date and d.amount=c.amount and d.payee_key=c.payee_key)`;
+}
+
 /** Any company cash expense overlapping an approved staff reimbursement blocks export. */
 export async function legacyConflicts(claims:Claim[]){
  const personal=claims.filter(c=>c.payment_kind==='personal'&&!c.settled_at);
@@ -87,5 +94,18 @@ export async function markClaimSettled(adminId:number,id:number,ref:string){
  if(!r)return {ok:false,error:'精算済み、または精算対象外の申請です'};
  await tx`insert into audit_log(actor_id,action,detail) values(${adminId},'staff_expense_settled',${tx.json({id,ref:text})})`;
  return {ok:true};
+ });
+}
+
+/** Cancel only an unpaid personal approval, with a reason and audit trail. */
+export async function revokeClaimApproval(adminId:number,id:number,reason:string){
+ if(!await claimsReady())return {ok:false,error:'経費精算は準備中です'};
+ const text=reason.trim().slice(0,300);if(!text)return {ok:false,error:'取消理由を入力してください'};
+ return sql.begin(async tx=>{
+  await tx`select pg_advisory_xact_lock(hashtext('staff_expense_approval'))`;
+  const [r]=await tx<{id:number}[]>`update staff_expense_claims set status='rejected',pay_month=null,decided_by=${adminId},decided_at=now(),reject_reason=${text} where id=${id} and status='approved' and payment_kind='personal' and settled_at is null returning id::int`;
+  if(!r)return {ok:false,error:'承認取消できません。支払確認済み、または対象外です'};
+  await tx`insert into audit_log(actor_id,action,detail) values(${adminId},'staff_expense_revoke',${tx.json({id,reason:text})})`;
+  return {ok:true};
  });
 }

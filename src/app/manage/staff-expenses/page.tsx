@@ -5,7 +5,7 @@ import { jstParts,yen } from '@/lib/time';
 import { isYm } from '@/lib/expenses';
 import { sql } from '@/lib/db';
 import Link from '@/components/IntentLink';
-import { Review, Settle } from './Review';
+import { Review, Settle, Revoke } from './Review';
 export const dynamic='force-dynamic';
 export default async function StaffExpenses({searchParams}:{searchParams:Promise<{ym?:string}>}){
  await requireAdmin();
@@ -21,7 +21,7 @@ export default async function StaffExpenses({searchParams}:{searchParams:Promise
  <div className="row" style={{justifyContent:'space-between',flexWrap:'wrap'}}><b>{r.staff_name}　{yen(r.amount)}</b><span>{r.status==='pending'?'承認待ち':r.status==='approved'?(r.settled_at?'支払確認済み':'承認済み'):'差戻し'}</span></div>
  <p>{r.receipt_date}　{r.payee}／{r.category}</p><p>{r.purpose}</p><p><b>{r.payment_kind==='company'?'会社払い・精算0円':'個人立替'}</b>{r.pay_month&&'　'+r.pay_month+'分'}</p>
  <a href={'/api/staff-receipts/'+r.id} target="_blank" rel="noopener noreferrer"><img loading="lazy" src={'/api/staff-receipts/'+r.id} alt="領収書（拡大する）" style={{maxWidth:'100%',maxHeight:220,objectFit:'contain'}}/></a>
- {r.status==='approved'&&r.payment_kind==='personal'&&!r.settled_at&&<Settle id={r.id}/>}
+ {r.status==='approved'&&r.payment_kind==='personal'&&!r.settled_at&&<>{r.duplicate&&<p className="err">重複候補あり。支払用Excel出力を保留します。先に確認してください。</p>}<Settle id={r.id}/><Revoke id={r.id}/></>}
  {r.reject_reason&&<p className="err">{r.reject_reason}</p>}{r.status==='pending'&&(allowedPayMonth(ym,today,s?.pay_day??10)?<Review id={r.id} month={ym} company={r.payment_kind==='company'} duplicate={r.duplicate}/>:<p className="err">締済みの月です。当月または支給日前の先月を選択してください。</p>)}
  </article>)}{!rows.length&&<div className="empty">対象の申請はありません</div>}</div>
 }
