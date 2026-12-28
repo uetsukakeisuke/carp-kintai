@@ -1,0 +1,32 @@
+import { CATEGORIES, isDay, isYm, type Category } from './expenses';
+export type PaymentKind = 'personal'|'company';
+export type ClaimStatus = 'pending'|'approved'|'rejected';
+export type Claim = {id:number;staff_id:number;staff_name:string;receipt_date:string;payee:string;category:Category;purpose:string;amount:number;payment_kind:PaymentKind;status:ClaimStatus;pay_month:string|null;reject_reason:string|null;created_at:Date|string;settled_at?:Date|string|null;duplicate?:boolean};
+export type ClaimInput = {receipt_date:string;payee:string;payee_key:string;category:Category;purpose:string;amount:number;payment_kind:PaymentKind};
+const clean=(v:unknown,n:number)=>typeof v==='string'?v.trim().replace(/[\r\n\t]+/g,' ').slice(0,n):'';
+export const payeeKey=(v:string)=>v.normalize('NFKC').toLowerCase().replace(/[\s　]+/g,'');
+export function cleanClaim(raw:Record<string,unknown>, today:string):{ok:true;value:ClaimInput}|{ok:false;error:string}{
+ const receipt_date=clean(raw.receipt_date,10),payee=clean(raw.payee,100),purpose=clean(raw.purpose,200);
+ const category=CATEGORIES.find(c=>c===raw.category),payment_kind=raw.payment_kind;
+ const amount=Number(typeof raw.amount==='string'?raw.amount.replace(/[,，円¥\s]/g,''):raw.amount);
+ if(!isDay(receipt_date)||receipt_date>today||new Date(receipt_date+'T00:00:00Z').toISOString().slice(0,10)!==receipt_date)return {ok:false,error:'領収書の日付を正しく入力してください'};
+ if(!payee||!purpose||!category)return {ok:false,error:'支払先・科目・利用目的を入力してください'};
+ if(!Number.isInteger(amount)||amount<=0||amount>99999999)return {ok:false,error:'金額を1円以上の整数で入力してください'};
+ if(payment_kind!=='personal'&&payment_kind!=='company')return {ok:false,error:'支払方法を選んでください'};
+ return {ok:true,value:{receipt_date,payee,payee_key:payeeKey(payee),category,purpose,amount,payment_kind}};
+}
+export function allowedPayMonth(month:string,today:string,payDay:number){
+ if(!isYm(month))return false;
+ const cur=today.slice(0,7),[y,m]=cur.split('-').map(Number),prev=new Date(Date.UTC(y,m-2,1)).toISOString().slice(0,7);
+ return month===cur || (month===prev&&Number(today.slice(8,10))<=payDay);
+}
+export function claimSummary(rows:Claim[]){
+ const map=new Map<number,{staff_id:number;name:string;reimbursement:number;settled:number;company:number;count:number}>();
+ for(const r of rows.filter(r=>r.status==='approved')){
+  const x=map.get(r.staff_id)??{staff_id:r.staff_id,name:r.staff_name,reimbursement:0,settled:0,company:0,count:0};
+  if(r.payment_kind==='personal'){if(r.settled_at)x.settled+=r.amount;else x.reimbursement+=r.amount;}else if(r.payment_kind==='company')x.company+=r.amount;
+  x.count++;map.set(r.staff_id,x);
+ }
+ const people=[...map.values()].sort((a,b)=>a.staff_id-b.staff_id);
+ return {people,reimbursement:people.reduce((s,p)=>s+p.reimbursement,0),company:people.reduce((s,p)=>s+p.company,0),settled:people.reduce((s,p)=>s+p.settled,0)};
+}
