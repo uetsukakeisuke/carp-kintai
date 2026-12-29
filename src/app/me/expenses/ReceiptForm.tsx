@@ -1,11 +1,14 @@
 'use client';
 import { useRef, useState, useTransition } from 'react';
-import { CATEGORIES } from '@/lib/expenses';
+import { CATEGORIES, TRAVEL_KINDS } from '@/lib/expenses';
 import { shrinkImage } from '@/lib/shrink-image';
 import { submitReceiptAction } from './actions';
 export function ReceiptForm({today}:{today:string}){
  const [busy,start]=useTransition(),[file,setFile]=useState<File|null>(null),[preview,setPreview]=useState(''),[error,setError]=useState(''),[success,setSuccess]=useState(''),[kind,setKind]=useState('');
- const [preparing,setPreparing]=useState(false);
+ const [preparing,setPreparing]=useState(false),[claimType,setClaimType]=useState<'expense'|'travel'>('expense'),[travelKind,setTravelKind]=useState('');
+ const route=['鉄道','新幹線','飛行機','バス','タクシー'].includes(travelKind);
+ const camera=useRef<HTMLInputElement>(null),gallery=useRef<HTMLInputElement>(null);
+ const field:React.CSSProperties={display:'block',width:'100%',minHeight:44,border:'1px solid var(--line)',borderRadius:8,padding:'8px',fontSize:16,background:'var(--surface)',boxSizing:'border-box'};
  const form=useRef<HTMLFormElement>(null);
  const choose=async(f:File|undefined)=>{
   setError('');setFile(null);setPreview('');
@@ -19,19 +22,39 @@ export function ReceiptForm({today}:{today:string}){
  return <form ref={form} className="card" style={{padding:16}} onSubmit={e=>{
   e.preventDefault();if(!file||!form.current){setError('領収書の画像を添付してください');return;}
   const fd=new FormData(form.current);fd.set('receipt',file);setError('');setSuccess('');
-  start(async()=>{try{const r=await submitReceiptAction(fd);if(!r.ok){setError(r.error??'申請できませんでした');return;}form.current?.reset();setFile(null);setPreview('');setKind('');setSuccess('領収書を申請しました。管理者の承認待ちです。')}catch{setError('申請できませんでした。履歴を確認してから再試行してください')}});
+  start(async()=>{try{const r=await submitReceiptAction(fd);if(!r.ok){setError(r.error??'申請できませんでした');return;}form.current?.reset();setFile(null);setPreview('');setKind('');setTravelKind('');setSuccess('申請しました。管理者の承認待ちです。')}catch{setError('申請できませんでした。履歴を確認してから再試行してください')}});
  }}>
-  <h2 style={{margin:'0 0 12px',fontSize:17}}>領収書を申請</h2>
-  <label style={{display:'block'}}>領収書の写真<input aria-label="領収書の写真" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/*" capture="environment" onChange={e=>void choose(e.target.files?.[0])} disabled={busy||preparing} style={{display:'block',width:'100%',margin:'6px 0'}} /></label>
+  <h2 style={{margin:'0 0 10px',fontSize:17}}>新しい申請</h2>
+  <div role="group" aria-label="申請区分" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:14}}>
+   <button type="button" aria-pressed={claimType==='expense'} className={'btn '+(claimType==='expense'?'primary':'')} disabled={busy} onClick={()=>{setClaimType('expense');setTravelKind('')}} style={{minHeight:48}}>経費</button>
+   <button type="button" aria-pressed={claimType==='travel'} className={'btn '+(claimType==='travel'?'primary':'')} disabled={busy} onClick={()=>setClaimType('travel')} style={{minHeight:48}}>旅費・交通費</button>
+  </div>
+  <input type="hidden" name="claim_type" value={claimType}/>
+  <label style={{display:'block',fontWeight:600}}>{claimType==='travel'?'領収書・利用明細の写真':'領収書の写真'}</label>
+  <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,margin:'6px 0'}}>
+   <input ref={camera} aria-label="カメラで領収書を撮影" type="file" accept="image/*" capture="environment" hidden onChange={e=>void choose(e.target.files?.[0])} disabled={busy||preparing}/>
+   <input ref={gallery} aria-label="領収書の画像を選ぶ" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/*" hidden onChange={e=>void choose(e.target.files?.[0])} disabled={busy||preparing}/>
+   <button type="button" className="btn" disabled={busy||preparing} onClick={()=>camera.current?.click()} style={{minHeight:44}}>写真を撮る</button>
+   <button type="button" className="btn" disabled={busy||preparing} onClick={()=>gallery.current?.click()} style={{minHeight:44}}>画像を選ぶ</button>
+  </div>
+  {claimType==='travel'&&<p className="sub">きっぷの領収書、ICカード利用履歴、宿泊の領収書などの画像を添付。別の支払いは分けて申請してください（同じ領収書の再利用は不可）。</p>}
   {preparing&&<p className="sub">画像を準備中…</p>}
-  {file&&file.size>0&&<p className="sub">領収書の原本は保管し、写真の金額・日付が読めることを確認してください。</p>}
-  {preview&&<img src={preview} alt="申請する領収書" style={{maxWidth:'100%',maxHeight:210,objectFit:'contain',display:'block',margin:'8px auto'}}/>}
+  {preview&&<details style={{border:'1px solid var(--line)',borderRadius:8,padding:10,margin:'8px 0'}}><summary style={{cursor:'pointer',fontWeight:600}}>画像添付済み・内容を確認</summary><img src={preview} alt="申請する領収書" style={{maxWidth:'100%',maxHeight:210,objectFit:'contain',display:'block',margin:'8px auto'}}/><p className="sub">原本を保管し、金額・日付が読めることを確認してください。</p></details>}
   <div style={{display:'grid',gap:10,marginTop:12}}>
-   <label>領収書の日付<input type="date" name="receipt_date" defaultValue={today} max={today} required style={{display:'block',width:'100%',minHeight:44,border:'1px solid var(--line)',borderRadius:8,padding:'8px',fontSize:16,background:'var(--surface)'}}/></label>
-   <label>店名・支払先<input name="payee" required maxLength={100} placeholder="例：文具店" style={{display:'block',width:'100%',minHeight:44,border:'1px solid var(--line)',borderRadius:8,padding:'8px',fontSize:16,background:'var(--surface)'}}/></label>
-   <label>金額（税込・円）<input name="amount" type="number" inputMode="numeric" min="1" max="99999999" step="1" required placeholder="例：1200" style={{display:'block',width:'100%',minHeight:44,border:'1px solid var(--line)',borderRadius:8,padding:'8px',fontSize:16,background:'var(--surface)'}}/></label>
-   <label>科目<select name="category" required defaultValue="" style={{display:'block',width:'100%',minHeight:44,border:'1px solid var(--line)',borderRadius:8,padding:'8px',fontSize:16,background:'var(--surface)'}}><option value="" disabled>選択してください</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></label>
-   <label>利用目的<input name="purpose" required maxLength={200} placeholder="例：会社用の掃除用品" style={{display:'block',width:'100%',minHeight:44,border:'1px solid var(--line)',borderRadius:8,padding:'8px',fontSize:16,background:'var(--surface)'}}/></label>
+   <label>{claimType==='travel'?'利用日・領収書の日付':'領収書の日付'}<input type="date" name="receipt_date" defaultValue={today} max={today} required style={field}/></label>
+   {claimType==='travel'&&<>
+    <input type="hidden" name="category" value="旅費交通費"/>
+    <label>区分<select name="travel_kind" value={travelKind} onChange={e=>setTravelKind(e.target.value)} required style={field}><option value="" disabled>交通手段・宿泊などを選択</option>{TRAVEL_KINDS.map(c=><option key={c}>{c}</option>)}</select></label>
+    {route?<div key="route" style={{display:'grid',gap:8}}>
+     <label>出発地<input name="travel_from" maxLength={40} required placeholder="例：京都駅" style={field}/></label>
+     <label>到着地<input name="travel_to" maxLength={40} required placeholder="例：新大阪駅" style={field}/></label>
+     <label>片道・往復<select name="travel_direction" required defaultValue="" style={field}><option value="" disabled>選択してください</option><option>片道</option><option>往復</option></select></label>
+    </div>:travelKind&&<label key="detail">{travelKind==='宿泊'?'宿泊先・宿泊日数':'利用場所・明細'}<input name="travel_detail" required maxLength={70} placeholder={travelKind==='宿泊'?'例：大阪市内ホテル 1泊':'例：客先近くの駐車場'} style={field}/></label>}
+   </>}
+   <label>{claimType==='travel'?'鉄道会社・ホテル等の支払先':'店名・支払先'}<input name="payee" required maxLength={100} placeholder={claimType==='travel'?'例：JR西日本':'例：文具店'} style={field}/></label>
+   <label>{claimType==='travel'?'実際に支払った合計（税込・円）':'金額（税込・円）'}<input name="amount" type="number" inputMode="numeric" min="1" max="99999999" step="1" required placeholder="例：1200" style={field}/></label>
+   {claimType==='travel'?<p className="sub" style={{margin:0}}>往復・複数泊でも領収書に記載された実額を入れてください。通勤手当や日当とは別の業務上の実費です。</p>:<label>科目<select name="category" required defaultValue="" style={field}><option value="" disabled>選択してください</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></label>}
+   <label>{claimType==='travel'?'出張・移動の目的':'利用目的'}<input name="purpose" required maxLength={claimType==='travel'?65:200} placeholder={claimType==='travel'?'例：客先での打ち合わせ':'例：会社用の掃除用品'} style={field}/></label>
    <fieldset style={{margin:0,border:'1px solid var(--line)',borderRadius:10,padding:10}}><legend>支払方法（必須）</legend>
     <label style={{display:'block',padding:'8px 0'}}><input type="radio" name="payment_kind" value="personal" required checked={kind==='personal'} onChange={()=>setKind('personal')}/> 個人で立替（給与と同時に精算）</label>
     <label style={{display:'block',padding:'8px 0'}}><input type="radio" name="payment_kind" value="company" required checked={kind==='company'} onChange={()=>setKind('company')}/> 法人カード・会社払い（精算なし）</label>

@@ -10,7 +10,7 @@ export const STAFF_NAV: NavItem[] = [
   { href: '/me/hopes', label: 'シフト希望', short: '希望', icon: '✎' },
   { href: '/me/shifts', label: 'みんなのシフト', short: 'シフト表', icon: '☰' },
   { href: '/me/payslips', label: '給与明細', short: '明細', icon: '¥' },
-  { href: '/me/expenses', label: '経費精算', short: '経費', icon: '▤' },
+  { href: '/me/expenses', label: '経費・旅費精算', short: '経費', icon: '▤' },
   { href: '/me/settings', label: '設定', icon: '⚙' },
 ];
 // 管理：使う場面ごとにまとめる。PC は上のタブ、スマホは下のバー（よく使う4つ＋その他）。
