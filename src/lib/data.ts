@@ -182,7 +182,7 @@ export const readParts = (v: unknown): Part[] | null => {
 };
 const withParts = <T extends { parts?: unknown }>(rows: T[]) => rows.map((r) => ({ ...r, parts: readParts(r.parts) }));
 
-export async function monthBundle(storeId: number, year: number, month: number) {
+export async function monthBundle(storeId: number, year: number, month: number, view: 'shifts' | 'hopes' = 'shifts') {
   const from = ymd(year, month, 1), to = ymd(year, month, daysInMonth(year, month));
   const [[period], staff] = await Promise.all([
     sql<{ id: number; status: 'draft' | 'published' | 'changed'; hope_open: string | null; hope_deadline: string | null; published_at: Date | null }[]>`
@@ -190,16 +190,15 @@ export async function monthBundle(storeId: number, year: number, month: number) 
     listStaff({ storeId }),
   ]);
   const ids = staff.map((s) => s.id);
-  const [drafts, published, hopes, subs, budgets, rates, mw] = await Promise.all([
-    sql<ShiftCell[]>`select staff_id, work_date, start_min, end_min, to_jsonb(s)->'parts' as parts from shifts s where store_id = ${storeId} and work_date between ${from} and ${to}`.then(withParts),
-    sql<ShiftCell[]>`select staff_id, work_date, start_min, end_min, to_jsonb(p)->'parts' as parts from published_shifts p where store_id = ${storeId} and work_date between ${from} and ${to}`.then(withParts),
+  const [drafts, hopes, subs, budgets, rates, mw] = await Promise.all([
+    view === 'shifts' ? sql<ShiftCell[]>`select staff_id, work_date, start_min, end_min, to_jsonb(s)->'parts' as parts from shifts s where store_id = ${storeId} and work_date between ${from} and ${to}`.then(withParts) : Promise.resolve([] as ShiftCell[]),
     ids.length ? sql<ShiftCell[]>`select staff_id, work_date, start_min, end_min, to_jsonb(h)->'parts' as parts from shift_hopes h where staff_id = any(${ids}) and work_date between ${from} and ${to}`.then(withParts) : Promise.resolve([] as ShiftCell[]),
     ids.length ? sql<{ staff_id: number; submitted_at: Date }[]>`select staff_id, submitted_at from hope_submissions where staff_id = any(${ids}) and year = ${year} and month = ${month}` : Promise.resolve([]),
-    sql<{ work_date: string; amount: number }[]>`select work_date, amount from daily_budgets where store_id = ${storeId} and work_date between ${from} and ${to}`,
-    ratesFor(ids),
-    minWages(),
+    view === 'shifts' ? sql<{ work_date: string; amount: number }[]>`select work_date, amount from daily_budgets where store_id = ${storeId} and work_date between ${from} and ${to}` : Promise.resolve([]),
+    view === 'shifts' ? ratesFor(ids) : Promise.resolve(new Map<number, WageRate[]>()),
+    view === 'shifts' ? minWages() : Promise.resolve([]),
   ]);
-  return { from, to, period: period ?? null, staff, drafts, published, hopes, subs, budgets, rates: Object.fromEntries(rates), minWages: mw };
+  return { from, to, period: period ?? null, staff, drafts, hopes, subs, budgets, rates: Object.fromEntries(rates), minWages: mw };
 }
 
 export async function ensurePeriod(storeId: number, year: number, month: number) {
@@ -384,12 +383,12 @@ export interface NowBoard {
   notYet: { id: number; name: string; start: number; end: number }[]; // 予定の時間を過ぎたが打刻がない
   done: number; // 今日すでに退勤した人数
 }
-export async function whoIsWorking(storeId?: number | null): Promise<NowBoard> {
-  const t = jstParts();
+export async function whoIsWorking(storeId?: number | null, reads?: { staff: StaffRow[]; punches: PunchRow[]; now: ReturnType<typeof jstParts> }): Promise<NowBoard> {
+  const t = reads?.now ?? jstParts();
   const prev = addDays(t.date, -1);
   const [staff, punches, plans] = await Promise.all([
-    sql<{ id: number; name: string; store_id: number | null; sort: number }[]>`select id, name, store_id, sort from staff where active order by sort, id`,
-    punchesBetween(prev, t.date),
+    reads ? Promise.resolve(reads.staff.filter(s => s.active).sort((a,b) => a.sort - b.sort || a.id - b.id)) : sql<{ id: number; name: string; store_id: number | null; sort: number }[]>`select id, name, store_id, sort from staff where active order by sort, id`,
+    reads ? Promise.resolve(reads.punches.filter(p => p.work_date >= prev && p.work_date <= t.date)) : punchesBetween(prev, t.date),
     publishedShifts(prev, t.date),
   ]);
   const working: NowBoard['working'] = [];

@@ -47,7 +47,6 @@ export default async function ShiftsPage({ searchParams }: { searchParams: Promi
         rates={b.rates}
         minWages={b.minWages}
         drafts={b.drafts}
-        published={b.published}
         hopes={b.hopes}
         submitted={b.subs.map((x) => x.staff_id)}
         budgets={b.budgets}

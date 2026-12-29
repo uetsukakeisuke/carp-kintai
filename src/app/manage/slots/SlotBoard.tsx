@@ -6,6 +6,7 @@ import { useToast } from '@/components/Toast';
 import { call, timedOut } from '@/lib/call';
 import { LedgerBrief } from '@/components/LedgerBrief';
 import type { DayBrief } from '@/lib/brief';
+import styles from './SlotBoard.module.css';
 
 const hm = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
@@ -21,11 +22,11 @@ export type SlotRow = { id: number; date: string; start: number; end: number; ca
 
 function TimeSel({ value, onChange, label, min }: { value: number; onChange: (v: number) => void; label: string; min?: number }) {
   return <select className="sel" aria-label={label} value={value} onChange={(e) => onChange(Number(e.target.value))}>
-    {STEPS.filter((x) => min === undefined || x > min).map((x) => <option key={x} value={x}>{hm(x)}</option>)}
+    {STEPS.filter((x) => min === undefined ? x < 1740 : x > min).map((x) => <option key={x} value={x}>{hm(x)}</option>)}
   </select>;
 }
 
-export function SlotBoard({ storeId, year, month, slots, info, ledgerAt, today }: { storeId: number; year: number; month: number; slots: SlotRow[]; info: Record<string, DayInfo>; ledgerAt: string | null; today: string }) {
+export function SlotBoard({ storeId, year, month, slots, info, ledgerAt, today, published }: { storeId: number; year: number; month: number; slots: SlotRow[]; info: Record<string, DayInfo>; ledgerAt: string | null; today: string; published: boolean }) {
   const nd = new Date(year, month, 0).getDate();
   const key = (d: number) => `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   const wd = (d: number) => new Date(year, month - 1, d).getDay();
@@ -35,6 +36,7 @@ export function SlotBoard({ storeId, year, month, slots, info, ledgerAt, today }
   const [cap, setCap] = useState(3);
   const [days, setDays] = useState<Set<string>>(new Set());
   const [edit, setEdit] = useState<SlotRow | null>(null);
+  const [filter, setFilter] = useState<'all' | 'open' | 'full' | 'over'>('all');
   const [look, setLook] = useState<string | null>(null); // 中身を見ている日（最後に押した日）
   const [pending, startT] = useTransition();
   const [toast] = useToast();
@@ -53,91 +55,85 @@ export function SlotBoard({ storeId, year, month, slots, info, ledgerAt, today }
     return m;
   }, [slots]);
   const lead = wd(1);
-
+  const sortedDays = useMemo(() => [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([d, rows]) => [d, [...rows].sort((a,b)=>a.start-b.start || a.end-b.end || a.id-b.id)] as const), [byDay]);
+  const stats = useMemo(() => ({ open: slots.filter(s => s.filled < s.capacity).length, full: slots.filter(s=>s.filled===s.capacity).length, over: slots.filter(s=>s.filled>s.capacity).length }), [slots]);
+  const visibleDays = sortedDays.map(([d,xs]) => [d, xs.filter(s => filter === 'all' || (filter === 'open' && s.filled < s.capacity) || (filter === 'full' && s.filled === s.capacity) || (filter === 'over' && s.filled > s.capacity))] as const).filter(([,xs])=>xs.length);
+  const toggleWeekday = (n: number) => setDays(old => {
+    const next = new Set(old), dates = Array.from({length:nd}, (_,i)=>i+1).filter(d=>wd(d)===n).map(key);
+    const all = dates.every(d=>next.has(d));
+    for (const d of dates) { if (all) next.delete(d); else next.add(d); }
+    return next;
+  });
+  const weekdaySelected = (n:number) => Array.from({length:nd},(_,i)=>i+1).filter(d=>wd(d)===n).every(d=>days.has(key(d)));
+  const showDate = (d:string) => `${month}/${Number(d.slice(8))}（${WD[wd(Number(d.slice(8)))]}）`;
+  const labelText = label.trim() || '枠';
   return (
-    <>
-      <div className="card slot-make">
-        <h2 className="sec" style={{ marginTop: 0 }}>枠を作る</h2>
-        <div className="slot-form">
-          <label htmlFor="sl-label">作業</label>
-          <input id="sl-label" className="in" value={label} maxLength={20} onChange={(e) => setLabel(e.target.value)} placeholder="例：出荷" />
-          <label>時間</label>
-          <div className="htimes">
-            <TimeSel label="始まり" value={start} onChange={(v) => { setStart(v); if (end <= v) setEnd(Math.min(1740, v + 60)); }} />〜
-            <TimeSel label="終わり" value={end} min={start} onChange={setEnd} />
-            <span className="chips">{PRESETS.map((p) => <button key={p.name} type="button" className={`btn ghost${start === p.start && end === p.end ? ' on' : ''}`} onClick={() => { setStart(p.start); setEnd(p.end); }}>{p.name} {hm(p.start)}〜{hm(p.end)}</button>)}</span>
-          </div>
-          <label htmlFor="sl-cap">人数</label>
-          <div className="htimes"><input id="sl-cap" className="in num" type="number" min={1} max={99} value={cap} onChange={(e) => setCap(Math.max(1, Math.min(99, Number(e.target.value) || 1)))} style={{ width: 80 }} /> 人まで</div>
-        </div>
-        <div className="row" style={{ margin: '14px 0 6px', flexWrap: 'wrap', gap: 6 }}>
-          <b>日</b><span className="sub">押して選ぶ（{days.size}日）</span><span className="grow" />
-          <button type="button" className="btn ghost" onClick={() => pick((d) => wd(d) >= 1 && wd(d) <= 5)}>平日</button>
-          <button type="button" className="btn ghost" onClick={() => pick((d) => wd(d) === 0 || wd(d) === 6)}>土日</button>
-          <button type="button" className="btn ghost" onClick={() => pick(() => true)}>すべて</button>
-          <button type="button" className="btn ghost" onClick={() => setDays(new Set())}>クリア</button>
-        </div>
-        <div className="slot-cal">
-          {WD.map((w, i) => <div key={w} className={`slc-h${i === 0 ? ' sun' : i === 6 ? ' sat' : ''}`}>{w}</div>)}
-          {Array.from({ length: lead }, (_, i) => <div key={'b' + i} />)}
-          {Array.from({ length: nd }, (_, i) => i + 1).map((d) => {
-            const k = key(d), on = days.has(k), n = byDay.get(k)?.length ?? 0, it = info[k], b = it?.brief;
-            const late = !!b && [...b.ins, ...b.outs].some((x) => x.late);
-            return <button key={k} type="button" className={`slc-d${on ? ' on' : ''}${look === k ? ' look' : ''}${wd(d) === 0 ? ' sun' : wd(d) === 6 ? ' sat' : ''}`} aria-pressed={on} onClick={() => toggle(k)}
-              title={[b ? `入荷${b.ins.length}件・出荷${b.outs.length}件${late ? '（遅れあり）' : ''}` : '', ...(it?.tasks ?? []).map((t) => t.title)].filter(Boolean).join('\n') || undefined}>
-              <b>{d}</b>
-              {b && <span className={`slc-lb${late ? ' late' : ''}`}>{b.ins.length > 0 && <i className="in">入{b.ins.length}</i>}{b.outs.length > 0 && <i className="out">出{b.outs.length}</i>}</span>}
-              {(it?.tasks.length ?? 0) > 0 && <span className="slc-tk">予定{it!.tasks.length}</span>}
-              {n > 0 && <small>{n}枠</small>}
-            </button>;
-          })}
-        </div>
-        <p className="sub cal-legend" style={{ margin: '6px 0 0' }}>
-          <span><i className="clb-k in">入</i>入荷・</span><span><i className="clb-k out">出</i>出荷の件数（受発注台帳・今日以降）</span>・<span className="slc-tk">予定</span>予定表のやること。日を押すと、下に中身が出ます。
-        </p>
-        {look && <DayDetail date={look} info={info[look]} ledgerAt={ledgerAt} today={today} slots={byDay.get(look) ?? []} onClose={() => setLook(null)} />}
-        <div className="actions">
-          <button className="btn primary" disabled={pending || !days.size} onClick={() => run(() => createSlotsAction(storeId, [...days].sort(), start, end, cap, label), () => setDays(new Set()))}>
-            {days.size ? `${days.size}日分に「${label || '枠'} ${hm(start)}〜${hm(end)}・${cap}人」を作る` : '日を選んでください'}
-          </button>
-        </div>
+    <div className={styles.board}>
+      <div className={styles.summary} aria-label={`${month}月の枠の状況`}>
+        <div className={styles.metric}><span>設定済みの日</span><strong>{sortedDays.length}<small>日</small></strong></div>
+        <div className={styles.metric}><span>設定枠</span><strong>{slots.length}<small>枠</small></strong></div>
+        <button className={`${styles.metric} ${styles.open}`} type="button" aria-pressed={filter==='open'} onClick={()=>setFilter(filter==='open'?'all':'open')}><span>空きあり</span><strong>{stats.open}<small>枠</small></strong></button>
+        <button className={`${styles.metric} ${styles.full}`} type="button" aria-pressed={filter==='full'} onClick={()=>setFilter(filter==='full'?'all':'full')}><span>満員</span><strong>{stats.full}<small>枠</small></strong></button>
+        <button className={`${styles.metric} ${styles.over}`} type="button" aria-pressed={filter==='over'} onClick={()=>setFilter(filter==='over'?'all':'over')}><span>定員超過</span><strong>{stats.over}<small>枠</small></strong></button>
       </div>
-
-      <h2 className="sec">{month}月の枠</h2>
-      {!slots.length ? <div className="empty"><b>まだ枠がありません</b>上の「枠を作る」で作ってください。</div> : (
-        <div className="grid-wrap"><table className="tbl stack slot-list"><tbody>
-          {[...byDay.entries()].map(([d, xs]) => xs.map((s, i) => {
-            const open = s.capacity - s.filled, dd = Number(d.slice(8));
-            return (
-              <tr key={s.id}>
-                <td className="head">{i === 0 ? <b>{month}/{dd}({WD[wd(dd)]})</b> : <span />}</td>
-                <td data-label="枠">
-                  {edit?.id === s.id ? (
-                    <span className="htimes">
-                      <input className="in" aria-label="作業" value={edit.label} maxLength={20} style={{ width: 90 }} onChange={(e) => setEdit({ ...edit, label: e.target.value })} />
-                      <TimeSel label="始まり" value={edit.start} onChange={(v) => setEdit({ ...edit, start: v, end: edit.end <= v ? v + 60 : edit.end })} />〜
-                      <TimeSel label="終わり" value={edit.end} min={edit.start} onChange={(v) => setEdit({ ...edit, end: v })} />
-                      <input className="in num" aria-label="人数" type="number" min={1} max={99} value={edit.capacity} style={{ width: 64 }} onChange={(e) => setEdit({ ...edit, capacity: Math.max(1, Math.min(99, Number(e.target.value) || 1)) })} />人
-                    </span>
-                  ) : <span>{s.label && <b>{s.label} </b>}<span className="num">{hm(s.start)}〜{hm(s.end)}</span></span>}
-                </td>
-                <td data-label="人数"><span className={`num ${open > 0 ? 'ok-t' : 'sub'}`}>{s.filled}/{s.capacity}人{open > 0 ? `（空き${open}）` : open < 0 ? `（${-open}人多い）` : '（満員）'}</span></td>
-                <td data-label="入っている人" className="wrap"><span className="sub">{s.names.join('、') || 'なし'}</span></td>
-                <td className="acts" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                  {edit?.id === s.id ? <>
-                    <button className="btn" onClick={() => setEdit(null)}>戻る</button>{' '}
-                    <button className="btn primary" disabled={pending} onClick={() => run(() => updateSlotAction(s.id, edit.start, edit.end, edit.capacity, edit.label), () => setEdit(null))}>保存</button>
-                  </> : <>
-                    <button className="btn" onClick={() => setEdit(s)}>直す</button>{' '}
-                    <button className="btn ghost danger" disabled={pending} onClick={() => run(() => deleteSlotsAction([s.id]))}>消す</button>
-                  </>}
-                </td>
-              </tr>
-            );
-          }))}
-        </tbody></table></div>
-      )}
-    </>
+      <div className={`card ${styles.create}`}>
+        <div className={styles.sectionHead}><div><h2>枠を追加する</h2><p>曜日の一括指定でも、個別の日付だけでも作成できます。</p></div><span className={styles.count}>{days.size}日 選択中</span></div>
+        <div className={styles.layout}>
+          <div className={styles.dates}>
+            <h3><span>1</span> 日付を選ぶ</h3>
+            <div className={styles.quick} aria-label="日付の一括選択">
+              <button type="button" className="btn" onClick={() => pick((d) => wd(d) >= 1 && wd(d) <= 5)}>平日</button>
+              <button type="button" className="btn" onClick={() => pick((d) => wd(d) === 0 || wd(d) === 6)}>土日</button>
+              <button type="button" className="btn" onClick={() => pick(() => true)}>すべて</button>
+              <button type="button" className="btn ghost" onClick={() => setDays(new Set())}>解除</button>
+            </div>
+            <p className={styles.hint}>曜日ボタンを押すと、その曜日をまとめて選べます。</p>
+            <div className={styles.calendar}>
+              {WD.map((w, i) => <button key={w} type="button" aria-label={`${w}曜日を一括選択`} aria-pressed={weekdaySelected(i)} onClick={()=>toggleWeekday(i)} className={`${styles.weekday}${i===0?' '+styles.sun:i===6?' '+styles.sat:''}`}>{w}</button>)}
+              {Array.from({ length: lead }, (_, i) => <div key={'b' + i} />)}
+              {Array.from({ length: nd }, (_, i) => i + 1).map((d) => {
+                const k = key(d), selected = days.has(k), rows=byDay.get(k)??[], it = info[k], b = it?.brief;
+                const vacant = rows.filter(s=>s.filled<s.capacity).length, over=rows.filter(s=>s.filled>s.capacity).length;
+                const late = !!b && [...b.ins, ...b.outs].some((x) => x.late);
+                return <button key={k} type="button" className={`${styles.date}${selected?' '+styles.selected:''}${look===k?' '+styles.look:''}${k===today?' '+styles.today:''}`} aria-label={`${month}月${d}日（${WD[wd(d)]}）${rows.length?`・${rows.length}枠、空き${vacant}枠${over?`、定員超過${over}枠`:''}`:'・未設定'}`} aria-pressed={selected} onClick={() => toggle(k)} title={[b ? `入荷${b.ins.length}件・出荷${b.outs.length}件${late ? '（遅れあり）' : ''}` : '', ...(it?.tasks ?? []).map((t) => t.title)].filter(Boolean).join('\n') || undefined}>
+                  <span className={styles.daytop}><b className={wd(d)===0?styles.sun:wd(d)===6?styles.sat:undefined}>{d}</b>{selected?<span aria-hidden="true">✓</span>:k===today?<span className={styles.todayLabel}>今日</span>:null}</span>
+                  <span className={styles.daycount}>{rows.length?`${rows.length}枠`:'枠なし'}</span>
+                  {rows.length>0 && <span className={`${styles.daystatus} ${over?styles.overText:vacant?styles.openText:styles.fullText}`}>{over?`超${over}`:vacant?`空${vacant}`:'満員'}</span>}
+                  {(b || (it?.tasks.length ?? 0)>0) && <span className={styles.events}>{b&&b.ins.length>0&&<i className={late?styles.late:styles.incoming}>入{b.ins.length}</i>}{b&&b.outs.length>0&&<i className={late?styles.late:styles.outgoing}>出{b.outs.length}</i>}{(it?.tasks.length??0)>0&&<i className={styles.task}>予{it!.tasks.length}</i>}</span>}
+                </button>;
+              })}
+            </div>
+            <p className={styles.hint}>空＝空きあり、超＝定員超過、入／出＝入荷／出荷、予＝予定。日付は個別に選択・解除できます。</p>
+          </div>
+          <div className={styles.settings}>
+            <h3><span>2</span> 枠の内容を設定</h3>
+            <label className={styles.field} htmlFor="sl-label"><span>作業名</span><input id="sl-label" className="in" value={label} maxLength={20} onChange={(e) => setLabel(e.target.value)} placeholder="例：出荷" /></label>
+            <div className={styles.field}><span>時間帯</span><div className={styles.presets}>{PRESETS.map(p=><button key={p.name} type="button" aria-pressed={start===p.start&&end===p.end} className="btn" onClick={()=>{setStart(p.start);setEnd(p.end)}}><b>{p.name}</b><small>{hm(p.start)}〜{hm(p.end)}</small></button>)}</div>
+              <div className={styles.timeRange}><TimeSel label="始まり" value={start} onChange={(v)=>{setStart(v);if(end<=v)setEnd(Math.min(1740,v+60))}}/><span>〜</span><TimeSel label="終わり" value={end} min={start} onChange={setEnd}/></div>
+            </div>
+            <label className={styles.field} htmlFor="sl-cap"><span>定員（何人まで）</span><span className={styles.capacity}><input id="sl-cap" className="in num" type="number" min={1} max={99} value={cap} onChange={e=>setCap(Math.max(1,Math.min(99,Number(e.target.value)||1)))}/> 人まで</span></label>
+            <div className={styles.preview} aria-live="polite"><span>追加内容</span><b>{labelText}　{hm(start)}〜{hm(end)}　{cap}人まで</b><small>{days.size?`${days.size}日分に新しい枠を追加（既存枠は上書きしません）`:'カレンダーから追加する日を選択してください'}</small></div>
+            <button className={`btn primary ${styles.createButton}`} disabled={pending||!days.size||end<=start} onClick={()=>run(()=>createSlotsAction(storeId,[...days].sort(),start,end,cap,label),()=>setDays(new Set()))}>{days.size?`${days.size}日分の枠を追加`:'日付を選んでください'}</button>
+          </div>
+        </div>
+        {look && <DayDetail date={look} info={info[look]} ledgerAt={ledgerAt} today={today} slots={byDay.get(look)??[]} onClose={()=>setLook(null)}/>}
+      </div>
+      <section className={styles.existing}>
+        <div className={styles.sectionHead}><div><h2>{month}月の設定済み枠 <small className={published?styles.published:styles.unpublished}>{published?'公開済':'未公開'}</small></h2><p>日付別に定員・公開済みシフトからの割当・空き・担当者を確認できます。割当は時間帯全体の人員充足を保証しません。</p></div>
+          <label className={styles.filter}>表示 <select className="sel" aria-label="枠の表示絞り込み" value={filter} onChange={e=>setFilter(e.target.value as typeof filter)}><option value="all">すべて ({slots.length})</option><option value="open">空きあり ({stats.open})</option><option value="full">満員 ({stats.full})</option><option value="over">定員超過 ({stats.over})</option></select></label>
+        </div>
+        {!slots.length?<div className="empty"><b>まだ枠がありません</b>上の「枠を追加する」から作成できます。</div>:!visibleDays.length?<div className="empty"><b>該当する枠がありません</b><button className="btn" onClick={()=>setFilter('all')}>すべての枠を表示</button></div>:
+          <div className={styles.groups}>{visibleDays.map(([d,xs])=><section key={d} className={`card ${styles.group}`}>
+            <div className={styles.groupHead}><h3>{showDate(d)} {d===today&&<small>今日</small>}</h3><span>{xs.length}枠</span></div>
+            {xs.map(s=>{const open=s.capacity-s.filled;return <article key={s.id} className={styles.slot}>
+              {edit?.id===s.id?<div className={styles.editForm}><label>作業名<input className="in" aria-label="編集 作業名" value={edit.label} maxLength={20} onChange={e=>setEdit({...edit,label:e.target.value})}/></label><label>時間帯<span className={styles.timeRange}><TimeSel label="編集 始まり" value={edit.start} onChange={v=>setEdit({...edit,start:v,end:edit.end<=v?Math.min(1740,v+60):edit.end})}/>〜<TimeSel label="編集 終わり" value={edit.end} min={edit.start} onChange={v=>setEdit({...edit,end:v})}/></span></label><label>定員<input className="in num" aria-label="編集 定員" type="number" min={1} max={99} value={edit.capacity} onChange={e=>setEdit({...edit,capacity:Math.max(1,Math.min(99,Number(e.target.value)||1))})}/></label></div>:<div className={styles.slotTitle}><strong className="num">{hm(s.start)}〜{hm(s.end)}</strong><span>{s.label||'作業名なし'}</span></div>}
+              <div className={styles.occupancy}><div><b className="num"><small>割当 </small>{s.filled}<small> / {s.capacity}人</small></b><span className={`${styles.statusPill} ${open>0?styles.open:open<0?styles.over:styles.full}`}>{open>0?`空き ${open}人`:open<0?`定員超過 ${-open}人`:'満員'}</span></div><div role="progressbar" aria-label="公開済みの割当数" aria-valuemin={0} aria-valuemax={s.capacity} aria-valuenow={Math.min(s.capacity,s.filled)} className={styles.progress}><i style={{width:`${Math.min(100,s.filled/s.capacity*100)}%`}} className={open<0?styles.overBar:undefined}/></div></div>
+              <div className={styles.people}><span>公開済みの割当者</span><b>{s.names.join('、')||'未配置'}</b></div>
+              <div className={styles.slotActions}>{edit?.id===s.id?<><button className="btn" onClick={()=>setEdit(null)}>取消</button><button className="btn primary" disabled={pending||edit.end<=edit.start} onClick={()=>run(()=>updateSlotAction(s.id,edit.start,edit.end,edit.capacity,edit.label),()=>setEdit(null))}>保存</button></>:<><button className="btn" onClick={()=>setEdit(s)}>編集</button><button className="btn ghost danger" disabled={pending} onClick={()=>run(()=>deleteSlotsAction([s.id]))}>削除</button></>}</div>
+            </article>})}
+          </section>)}</div>}
+      </section>
+    </div>
   );
 }
 
