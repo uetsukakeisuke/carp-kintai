@@ -7,3 +7,6 @@ node_modules
 next-env.d.ts
 # ビルドの前に scripts/copy-fonts.mjs が作る
 public/fonts/
+
+# Generated receipt OCR assets
+public/receipt-ocr/

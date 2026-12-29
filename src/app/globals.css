@@ -1470,3 +1470,12 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
   .tk-board .tk-add-who { min-width: 0; max-width: 100% }
   .tk-board .tk-text { overflow-wrap: anywhere }
 }
+
+/* シフト表：複数選択は通常入力から独立した明示モード */
+.bulk-shift-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin: 8px 0 12px; padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface) }
+.bulk-shift-controls p { flex: 1 0 100%; margin: 0 }
+.bulk-shift-count { font-weight: 700; color: var(--accent) }
+.sgrid td.c.bulk-selected, .wgrid td.bulk-selected { background: color-mix(in srgb, var(--accent) 18%, var(--surface)) }
+.sgrid td.c.bulk-selected > button, .wgrid td.bulk-selected > button { outline: 2px solid var(--accent); outline-offset: -2px }
+.bulk-selected > button::after { content: "✓"; color: var(--accent); font-weight: 800; font-size: 14px }
+@media (max-width: 760px) { .bulk-shift-controls { gap: 6px } .bulk-shift-controls .btn { min-height: 38px } }

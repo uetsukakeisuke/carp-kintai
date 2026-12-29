@@ -1,0 +1,36 @@
+from playwright.sync_api import sync_playwright
+import os
+base='http://127.0.0.1:3118'
+with sync_playwright() as p:
+ b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_EXECUTABLE','/usr/bin/chromium'),args=['--no-sandbox'])
+ def page(width, who='admin'):
+  c=b.new_context(viewport={'width':width,'height':900},timezone_id='Asia/Tokyo')
+  c.add_cookies([{'name':'kt_session','value':'dummy-'+who,'url':base}]);pg=c.new_page()
+  pg.goto(base+'/manage/shifts?ym=2027-01'); pg.wait_for_load_state('networkidle'); return pg
+ def cell(pg, day, person='A'):return pg.get_by_role('button',name=f'架空スタッフ{person} 1月{day}日',exact=True)
+ def see(pg, text):pg.get_by_text(text,exact=False).first.wait_for(timeout=20000)
+ def check(cond, label):assert cond,label;print('PASS',label,flush=True)
+ pg=page(1500)
+ cell(pg,1).click();check(pg.get_by_role('dialog').is_visible(),'通常セル編集を維持');pg.get_by_role('button',name='キャンセル').click()
+ cell(pg,1).click(modifiers=['Control']);cell(pg,2).click(modifiers=['Shift'])
+ check('2日選択' in pg.inner_text('body'),'Ctrl/Shiftの範囲選択')
+ cell(pg,3).click();see(pg,'登録済みのシフトは一括追加できません')
+ cell(pg,2,'B').click();see(pg,'同じスタッフの日付を選んでください')
+ check(cell(pg,1).get_attribute('aria-pressed')=='true' and cell(pg,2).get_attribute('aria-pressed')=='true','選択維持')
+ pg.screenshot(path='/tmp/carp-shift-bulk-selected.png')
+ pg.get_by_role('button',name='まとめて編集',exact=True).click();check('2日をまとめて編集' in pg.inner_text('body'),'日数・日付を確認できる')
+ pg.locator('#bulkEnd').select_option('600');check(pg.get_by_role('button',name='2日分を保存する').is_disabled(),'逆転時刻を拒否')
+ pg.locator('#bulkEnd').select_option('1020');pg.screenshot(path='/tmp/carp-shift-bulk-modal.png')
+ pg.get_by_role('button',name='2日分を保存する').click();see(pg,'2日分を一括保存しました')
+ pg.reload();pg.wait_for_load_state('networkidle');check(cell(pg,1).inner_text()!='' and cell(pg,2).inner_text()!='','2日まとめて保存・リロード後も表示')
+ check('11' in cell(pg,3).inner_text(),'登録済みシフトを維持')
+ pg.get_by_role('button',name='複数選択',exact=True).click();cell(pg,4).click();cell(pg,5).click();pg.get_by_role('button',name='まとめて編集').click();pg.get_by_role('button',name='2日分を保存する').click();see(pg,'すべて未変更です')
+ pg.get_by_role('button',name='キャンセル').click();pg.reload();pg.wait_for_load_state('networkidle');check(cell(pg,4).inner_text()=='' and cell(pg,5).inner_text()=='','他店舗の既存シフト衝突で全件ロールバック')
+ mob=page(390);mob.get_by_role('button',name='複数選択',exact=True).click()
+ cell(mob,1,'B').click();cell(mob,2,'B').click();check('2日選択' in mob.inner_text('body'),'スマホで複数指定')
+ mob.screenshot(path='/tmp/carp-shift-bulk-mobile.png',full_page=True)
+ check(mob.evaluate('document.documentElement.scrollWidth<=innerWidth'),'スマホ横スクロールなし')
+ mob.get_by_role('button',name='まとめて編集').click();mob.get_by_role('button',name='2日分を保存する').click();see(mob,'2日分を一括保存しました')
+ mob.reload();mob.wait_for_load_state('networkidle');check(cell(mob,1,'B').inner_text()!='' and cell(mob,2,'B').inner_text()!='','スマホ一括入力を保存')
+ denied=page(390,'a');check('/manage/shifts' not in denied.url,'一般スタッフは管理画面拒否')
+ b.close()
