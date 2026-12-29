@@ -8,6 +8,7 @@ import { jstParts, daysInMonth, ymd, weekday, addDays } from '@/lib/time';
 import { tasksOfStore } from '@/lib/tasks';
 import { holidayName } from '@/lib/holidays';
 import { AttendanceTabs } from '../AttendanceTabs';
+import { LiveAttendance } from '../LiveAttendance';
 import { MonthlyBudgetOverview } from '../MonthlyBudgetOverview';
 import { Findings } from '../Findings';
 import { FaceCheckOverview } from '../FacePunchDetails';
@@ -79,6 +80,7 @@ export default async function AttendanceMonthPage({ searchParams }: { searchPara
   return (
     <>
       <AttendanceTabs active="month" store={store?.id} />
+      {store && <LiveAttendance key={store.id} storeId={store.id} />}
       <MonthlyBudgetOverview store={store} ym={ym} now={now} />
       <div className="attendance-quick"><Link className="btn ghost" href={`/manage/attendance/month?store=${store?.id}&ym=${ym}${extendedReview?'':'&review=1'}`}>{extendedReview?'通常表示に戻す':'詳細自動チェック（過去履歴）'}</Link></div>
       {extendedReview && <Findings items={found} storeId={store?.id} title={`${m}月の勤怠の自動チェック`} />}
