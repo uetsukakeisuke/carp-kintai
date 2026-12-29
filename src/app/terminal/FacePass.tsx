@@ -54,7 +54,7 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
   const lastHint = useRef('');
   const speedAt = useRef(0);
   const punchInFlight=useRef(false),foundSeq=useRef(0);
-  const {snapshot:camera,ref:cameraRef,retry}=useCameraSession(video,()=>{
+  const {snapshot:camera,ref:cameraRef,retry,devices,selectedDevice,selectDevice}=useCameraSession(video,()=>{
     foundSeq.current++;streak.current={id:0,n:0,unknown:0};
     if(!punchInFlight.current)setPhase({t:'scan'});
   });
@@ -197,7 +197,7 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
         <i className="faceguide" aria-hidden />
         <div className="fp-status" aria-live="polite">
           {cam === 'error' ? camera.message || camHelp()
-            : cam === 'starting' || !ready ? '顔パスを準備しています…'
+            : cam === 'starting' ? camera.message || '顔パスを準備しています…' : !ready ? '顔の判定を準備しています…'
             : p.t === 'reg-capture' ? `${p.row.name}さん、カメラに顔を向けてください（自動で登録します）`
             : hint || 'カメラに顔を近づけてください'}
           {cam === 'on' && ready && p.t === 'scan' && <small className="fp-mask">マスクの方は、一瞬マスクを下げてカメラを見てください</small>}
@@ -254,6 +254,7 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
           )}
       </div>
 
+      {devices.length>1&&<label className="row" style={{gap:8,justifyContent:'center'}}>使用するカメラ<select className="sel" aria-label="使用するカメラ" disabled={punchInFlight.current} value={selectedDevice} onChange={e=>{back();selectDevice(e.target.value)}}><option value="">自動選択</option>{devices.map(d=><option key={d.id} value={d.id}>{d.label}</option>)}</select></label>}
       <div className="row" style={{gap:8,justifyContent:'center'}}>
         <button className="btn" type="button" disabled={punchInFlight.current} onClick={()=>{back();retry();}}>カメラを再起動</button>
         {cam!=='on'&&<button className="btn primary" type="button" onClick={onNameMode}>名前を選んで打刻（店長確認）</button>}

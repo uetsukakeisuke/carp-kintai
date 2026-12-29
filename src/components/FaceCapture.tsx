@@ -8,7 +8,7 @@ export function FaceCapture({ onDone, onSkip, skipLabel, busyText = '照合し�
   onDone: (d: number[], jpeg?:string, source?:'camera'|'file') => void; capturePhoto?:boolean; onSkip?: () => void; skipLabel?: string; busyText?: string;
 }) {
   const video=useRef<HTMLVideoElement>(null);
-  const {snapshot,ref:session,retry,stop}=useCameraSession(video);
+  const {snapshot,ref:session,retry,stop,devices,selectedDevice,selectDevice}=useCameraSession(video);
   const [err,setErr]=useState('');
   const [busy,setBusy]=useState(false);
   const doneRef=useRef(false), mounted=useRef(true);
@@ -71,10 +71,12 @@ export function FaceCapture({ onDone, onSkip, skipLabel, busyText = '照合し�
       <video ref={video} autoPlay playsInline muted aria-label="カメラの映像" />
       <i className="faceguide" aria-hidden />
       <span className={`facecam-msg${err?' warn':''}`} role="status">
-        {starting?'カメラを準備しています…':err||'顔を枠の中に入れてください（自動で撮影します）'}
+        {starting?(snapshot.message||'カメラを準備しています…'):err||'顔を枠の中に入れてください（自動で撮影します）'}
       </span>
     </div>
     {!live&&!starting&&<p className="sub" role="status" style={{margin:0}}>{snapshot.message||'写真を撮るか、カメラを再起動してください。'}</p>}
+    {devices.length>1&&<label className="row" style={{gap:6}}>使用するカメラ<select className="sel" aria-label="使用するカメラ" disabled={busy} value={selectedDevice} onChange={e=>{setErr('');lastErr.current='';selectDevice(e.target.value);}}><option value="">自動選択</option>{devices.map(d=><option key={d.id} value={d.id}>{d.label}</option>)}</select></label>}
+    <p className="sub" style={{textAlign:'center',margin:0}}>黒い映像が続く場合は、カメラを再起動するか他のカメラを選んでください。打刻を忘れないよう、顔なし打刻もできます。</p>
     <div className="row" style={{gap:8,justifyContent:'center'}}>
       <button type="button" className="btn" disabled={busy} onClick={()=>{setErr('');lastErr.current='';retry();}}>カメラを再起動</button>
       <label className={`btn${!live&&!starting?' primary':''}`} style={{cursor:'pointer'}}>
