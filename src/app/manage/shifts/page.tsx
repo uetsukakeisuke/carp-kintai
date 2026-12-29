@@ -1,3 +1,6 @@
+import { automatedStore, monthlyPeriod } from '@/lib/monthly-shift';
+import { sql } from '@/lib/db';
+import { Suspense } from 'react';
 import { requireManager } from '@/lib/auth';
 import Link from '@/components/IntentLink';
 import { listStores, monthBundle } from '@/lib/data';
@@ -38,6 +41,7 @@ export default async function ShiftsPage({ searchParams }: { searchParams: Promi
           <Link className="btn" href={`/manage/shifts?store=${store.id}&ym=${upcoming}`}>来月</Link>
         </div>
       </div>
+      {automatedStore(store.id)&&<Suspense fallback={null}><MonthlyRun storeId={store.id} year={y} month={m}/></Suspense>}
       <ShiftBoard
         key={`${store.id}-${ym}`}
         store={{ id: store.id, name: store.name, budget: [store.budget_weekday, store.budget_friday, store.budget_weekend] }}
@@ -54,4 +58,11 @@ export default async function ShiftsPage({ searchParams }: { searchParams: Promi
       />
     </>
   );
+}
+
+async function MonthlyRun({storeId,year,month}:{storeId:number;year:number;month:number}){
+ const p=monthlyPeriod(year,month);
+ try{const [r]=await sql<{added:number;issues:string[]}[]>`select added,issues from monthly_shift_runs where store_id=${storeId} and year=${year} and month=${month}`;
+ return <div className="card" style={{marginBottom:10}}><b>月次自動下書き（管理者確認用）</b><p>募集：{p.open} 〜 {p.deadline}／下書き作成：{p.draftDate}、従業員への公開は手動。</p>{r?<><b>追加 {r.added}件・要確認 {r.issues.length}件</b>{r.issues.length>0&&<details><summary>不足・注意点</summary><ul>{r.issues.map((s,i)=><li key={i}>{s}</li>)}</ul></details>}</>:<span className="sub">自動下書き記録なし（予定日、設定、台帳をご確認ください）</span>}</div>;
+ }catch{return <p className="banner warn">月次自動下書きの記録を取得できません。</p>}
 }
