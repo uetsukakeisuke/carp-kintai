@@ -40,7 +40,7 @@ const keepParts = (x: { s: number; e: number; parts?: Part[] | null }) => !!x.pa
 
 export function ShiftBoard(p: {
   store: { id: number; name: string; budget: number[] }; year: number; month: number; today: string; status: string;
-  staff: Staff[]; rates: Record<string, WageRate[]>; minWages: MinWage[]; drafts: Cell[]; published: Cell[]; hopes: Cell[]; submitted: number[]; budgets: { work_date: string; amount: number }[]; slots?: Slot[];
+  staff: Staff[]; rates: Record<string, WageRate[]>; minWages: MinWage[]; drafts: Cell[]; hopes: Cell[]; submitted: number[]; budgets: { work_date: string; amount: number }[]; slots?: Slot[];
 }) {
   const router = useRouter();
   const [toast, toastNode] = useToast();
@@ -149,11 +149,15 @@ export function ShiftBoard(p: {
     return sh ? { cls: ' over', text: `−${sh}` } : { cls: ' under', text: '✓' };
   };
   const hasSlots = (p.slots ?? []).length > 0;
-  let budget = 0, filledBudget = 0, overDays = 0, mis = 0, filled = 0;
-  for (let d = 1; d <= nd; d++) { budget += budgetOf(d); if (totals.dayCost[d] > 0) { filled++; filledBudget += budgetOf(d); } if (totals.dayCost[d] > budgetOf(d)) overDays++; }
-  for (const st of p.staff) for (let d = 1; d <= nd; d++) if (mismatch(st.id, d)) mis++;
-  const pace = filledBudget ? totals.cost / filledBudget : 0;
-  const lowWage = p.staff.filter((st) => !st.monthly && (rate(st.id, key(1)) < minWageAt(p.minWages, key(1)) || rate(st.id, key(nd)) < minWageAt(p.minWages, key(nd))));
+  const { budget, filledBudget, overDays, mis, filled, pace, lowWage } = useMemo(() => {
+    let budget = 0, filledBudget = 0, overDays = 0, mis = 0, filled = 0;
+    for (let d = 1; d <= nd; d++) { budget += budgetOf(d); if (totals.dayCost[d] > 0) { filled++; filledBudget += budgetOf(d); } if (totals.dayCost[d] > budgetOf(d)) overDays++; }
+    for (const st of p.staff) for (let d = 1; d <= nd; d++) if (mismatch(st.id, d)) mis++;
+    const pace = filledBudget ? totals.cost / filledBudget : 0;
+    const lowWage = p.staff.filter((st) => !st.monthly && (rate(st.id, key(1)) < minWageAt(p.minWages, key(1)) || rate(st.id, key(nd)) < minWageAt(p.minWages, key(nd))));
+    return { budget, filledBudget, overDays, mis, filled, pace, lowWage };
+  }, [totals, shifts, hopes, p.staff, p.rates, p.minWages, p.budgets, p.store.budget, p.year, p.month]); // eslint-disable-line
+
 
   const open = (staffId: number, d: number) => {
     const cur = get(staffId, d), h = hopes[`${staffId}|${key(d)}`];

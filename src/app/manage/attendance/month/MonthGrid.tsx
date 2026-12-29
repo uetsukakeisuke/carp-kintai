@@ -3,10 +3,12 @@ import { useMemo, useState } from 'react';
 import Link from '@/components/IntentLink';
 import { useRouter } from 'next/navigation';
 import { useAttendanceBulk } from './useAttendanceBulk';
+import faceStyles from '../FacePunchDetails.module.css';
 
 export type Cell = {
   in: number | null; out: number | null; work: number; brk: number; state: string;
   plan: [number, number] | null; fixed?: boolean; auto?: boolean; req?: boolean; face?: boolean;
+  faceDetails?: string[];
   issues?: string[]; // 自動チェックで見つかったもの（level:code:text）
 };
 export type GridDay = { d: string; n: number; wd: number; holiday: string | null; today: boolean; events: string[] };
@@ -143,13 +145,13 @@ export function MonthGrid({ ym, stores, storeId, days, rows, today, blocked, bul
                     const title = [
                       c.plan ? `シフト ${hm(c.plan[0])}〜${hm(c.plan[1])}` : 'シフトなし',
                       c.in !== null ? `打刻 ${hm(c.in)}〜${c.out !== null ? hm(c.out) : '（退勤なし）'}　実働 ${hh(c.work)}h　休憩 ${c.brk}分` : null,
-                      c.fixed ? '修正した打刻あり' : null, c.auto ? '自動退勤' : null, c.req ? '修正の申請あり（未承認）' : null, c.face ? '顔の確認が必要' : null,
+                      c.fixed ? '修正した打刻あり' : null, c.auto ? '自動退勤' : null, c.req ? '修正の申請あり（未承認）' : null, c.face ? (c.faceDetails??['顔照合の要確認']).join('・') : null,
                       ...(c.issues ?? []).map((x) => `⚠ ${x.split(':').slice(2).join(':')}`),
                     ].filter(Boolean).join('\n');
                     const bad = c.issues?.some((x) => x.startsWith('bad:'));
                     const o8 = c.issues?.some((x) => x.includes(':over8:'));
                     return (
-                      <td key={d.d} {...bulk.cellProps(r,d)} className={`amg-c k-${k}${off ? ' off' : ''}${d.today ? ' today' : ''}${c.fixed || c.auto ? ' fixed' : ''}${bad ? ' iss-bad' : ''}`} title={title}>
+                      <td key={d.d} {...bulk.cellProps(r,d)} className={`amg-c k-${k}${off ? ' off' : ''}${d.today ? ' today' : ''}${c.fixed || c.auto ? ' fixed' : ''}${bad ? ' iss-bad' : ''}${c.face?' '+faceStyles.monthFaceCell:''}`} title={title}>
                         {bulk.mode?bulk.button(r,d,(mode === 'plan' ? (
                             c.plan ? <><span>{hm(c.plan[0])}</span><span>{hm(c.plan[1])}</span></> : <span className="sub">—</span>
                           ) : k === 'absent' ? <span className="amg-abs">欠勤?</span>
@@ -162,7 +164,7 @@ export function MonthGrid({ ym, stores, storeId, days, rows, today, blocked, bul
                             : mode === 'hours' ? <><b>{hh(c.work)}</b>{c.brk > 0 && <small>休{c.brk}</small>}</>
                             : <><span className={late ? 'amg-warn' : ''}>{hm(c.in!)}</span><span className={c.out === null ? 'amg-bad' : early ? 'amg-warn' : ''}>{c.out !== null ? hm(c.out) : k === 'live' ? '勤務中' : '退勤なし'}</span></>}</Link>}
                         {c.req && <span className="amg-req" aria-label="修正の申請あり">💬</span>}
-                        {c.face && <span className="amg-face" aria-label="顔の確認が必要">!</span>}
+                        {c.face && <span className={`amg-face ${faceStyles.monthBadge}`} aria-label={(c.faceDetails??['顔照合の要確認']).join('、')} title={(c.faceDetails??['顔照合の要確認']).join('、')}>{c.faceDetails?.length??1}件</span>}
                         {o8 && <span className="amg-o8" aria-label="8時間超">8h超</span>}
                       </td>
                     );

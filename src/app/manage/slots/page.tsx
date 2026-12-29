@@ -62,12 +62,9 @@ export default async function SlotsPage({ searchParams }: { searchParams: Promis
         <div className="banner warn"><span><b>データベースの準備がまだです。</b>　Supabase の SQL Editor で <code>db/update-2026-11-18-slots.sql</code> を実行すると、この画面が使えるようになります。</span></div>
       ) : (
         <>
-          <p className="sub" style={{ marginTop: 0 }}>
-            日ごと・時間帯ごとに「何人まで」の枠を作ると、スタッフはシフトが公開された月について、シフト開始の12時間前まで自分で <b>空きのある枠に入る・時間を変える（始まり・終わりとも前後どちらにも）・やめる</b> ができます。
-            やめて欠員が出ると、スタッフ全員のシフト表に「欠員・空きが出ました」と出て、通知（ポップアップ）も届きます。枠のない日にやめた分も、同じ時間で入れる欠員として出ます。変更はすぐシフト（公開済み・下書きの両方）に入り、下の「スタッフによる変更」に残ります。12時間前を過ぎたら、変更は「シフト作成」から店長・管理者だけができます。
-          </p>
+          <details className="card" style={{ marginBottom: 12 }}><summary><b>シフト枠とは？</b> <span className="sub">公開後にスタッフが空き枠へ入れる仕組み</span></summary><p className="sub" style={{ marginBottom: 0 }}>日ごと・時間帯ごとに「何人まで」の枠を作ると、スタッフはシフトが公開された月について、シフト開始の12時間前まで自分で空きのある枠に入る・始まり／終わりの時間を前後に変える・やめることができます。欠員はスタッフ全員のシフト表と通知に表示され、枠のない日も同じ時間で入れる欠員が出ます。変更はすぐ公開済み／下書きのシフトと変更履歴に反映。12時間前以降はシフト作成から店長・管理者だけが変更できます。</p></details>
           {(!period || period.status === 'draft') && <div className="banner warn"><span>{m}月のシフトはまだ公開されていません。公開するまで、スタッフは自分で変えられません（枠は先に作っておけます）。</span></div>}
-          <SlotBoard storeId={store.id} year={y} month={m} slots={view} info={info} ledgerAt={ledger ? ledger.at.toISOString() : null} today={now} />
+          <SlotBoard key={`${store.id}-${ym}`} storeId={store.id} year={y} month={m} slots={view} info={info} ledgerAt={ledger ? ledger.at.toISOString() : null} today={now} published={!!period && period.status !== 'draft'} />
         </>
       )}
       {ready && (

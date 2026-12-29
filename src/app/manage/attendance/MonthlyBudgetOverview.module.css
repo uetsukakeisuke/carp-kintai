@@ -1,0 +1,28 @@
+.panel{margin:10px 0 16px;padding:14px;border:1px solid var(--line,#d8e0e9);border-radius:12px;background:var(--surface,#fff)}
+.header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
+.header h2{font-size:1rem;margin:0 0 2px}
+.header span,.card small,.compare span,.note{font-size:.78rem;color:var(--muted,#526175)}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.card{display:flex;flex-direction:column;min-width:0;border:1px solid var(--line,#d8e0e9);border-radius:8px;padding:10px;gap:4px}
+.card>span{font-size:.83rem;font-weight:600}
+.card strong{font-size:clamp(1.05rem,2.1vw,1.48rem);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.actual{color:var(--accent,#1668a4)}
+.over{color:var(--bad,#b32332)!important}
+.bar{height:6px;overflow:hidden;background:var(--bar-soft,#dde7ee);border-radius:9px}
+.bar i{display:block;background:var(--ok,#168265);height:100%}
+.bar .overBar{background:var(--bad,#b32332)}
+.compareTitle{font-size:.77rem;margin-top:10px;color:var(--muted)}
+.compare{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:4px;padding:10px;background:var(--surface-2,#f2f6fa);border-radius:8px}
+.compare>div{display:flex;flex-direction:column;gap:3px}
+.compare b{font-variant-numeric:tabular-nums}.compare small{font-size:.76rem}
+.warn{margin:9px 0 0;font-size:.8rem;color:var(--warn,#9b4215)}
+.details{margin-top:9px;font-size:.84rem}
+.details summary{cursor:pointer;font-weight:600}
+.tableWrap{overflow-x:auto;margin-top:5px}
+.tableWrap table{width:100%;min-width:460px;border-collapse:collapse;text-align:right}
+.tableWrap th,.tableWrap td{padding:5px;border-bottom:1px solid var(--line,#d8e0e9);white-space:nowrap}
+.tableWrap th:first-child{text-align:left}
+.note{margin:9px 0 0;line-height:1.5}
+@media(max-width:760px){.panel{padding:10px}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.card{padding:7px}.header h2{font-size:.91rem}.header span{font-size:.7rem}.card>span{font-size:.72rem}.card small,.compare span,.note{font-size:.69rem}.compare{padding:7px}.header :global(.btn){white-space:nowrap;font-size:.72rem;padding:5px 7px}}
+
+.loading{min-height:240px;display:flex;align-items:center;justify-content:center;color:var(--muted)}@media(max-width:760px){.loading{min-height:340px}}

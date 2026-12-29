@@ -16,7 +16,7 @@ export default async function HopeStatusPage({ searchParams }: { searchParams: P
   const [cy, cm] = now.split('-').map(Number);
   const ym = /^\d{4}-\d{2}$/.test(sp.ym ?? '') ? sp.ym! : cm === 12 ? `${cy + 1}-01` : `${cy}-${String(cm + 1).padStart(2, '0')}`;
   const [y, m] = ym.split('-').map(Number);
-  const [b, noticeDay, noticeReady] = await Promise.all([monthBundle(store.id, y, m), hopeNoticeDay(), hopeNoticeReady()]);
+  const [b, noticeDay, noticeReady] = await Promise.all([monthBundle(store.id, y, m, 'hopes'), hopeNoticeDay(), hopeNoticeReady()]);
   const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
   const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
   // 月給の人（役員など）はシフト希望を出さないので対象外

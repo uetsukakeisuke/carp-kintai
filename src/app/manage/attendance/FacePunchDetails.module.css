@@ -1,0 +1,25 @@
+.log{display:grid;gap:6px;min-width:170px;text-align:left}
+.event{border:1px solid var(--line,#dce1e8);border-radius:8px;background:white;min-width:0}
+.event>summary,.overview>summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px;cursor:pointer;padding:8px;list-style:none;color:var(--text,#17243a)}
+.event>summary::-webkit-details-marker,.overview>summary::-webkit-details-marker{display:none}
+.event>summary:before,.overview>summary:before{content:'▸';font-size:12px;color:#344b67}
+.event[open]>summary:before,.overview[open]>summary:before{content:'▾'}
+.time{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.status,.warn{font-size:12px;font-weight:600;padding:2px 6px;border-radius:4px;white-space:nowrap}
+.status{background:#edf2f7;color:#344b67}
+.warn{background:#fff0d5;color:#7a4d04}
+.more{font-size:11px;color:#285996;margin-left:auto;white-space:nowrap;text-decoration:underline;text-underline-offset:2px}
+.details{padding:0 9px 9px;text-align:left}
+.details dl{display:grid;grid-template-columns:minmax(70px,auto) minmax(0,1fr);gap:6px 9px;margin:0;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.details dt{color:#526174;font-weight:600}
+.details dd{margin:0;color:#243249}
+.note{font-size:11px;line-height:1.5;text-align:left;color:#526174;margin:5px 0}
+.overview{margin:10px 0;border-left:4px solid #d9a238}
+.overview>summary{padding:4px 0;gap:9px}
+.preview{font-size:12px;color:#526174;overflow-wrap:anywhere}
+.overviewList{display:grid;gap:6px;max-height:420px;overflow:auto;padding:5px 1px}
+.dayLink{display:inline-block;font-size:12px;color:#285996;margin:0 10px 9px}
+@media(max-width:640px){.log{min-width:0;width:100%}.event>summary{padding:7px 6px}.details dl{grid-template-columns:72px minmax(0,1fr)}.overview>summary{align-items:flex-start}.preview{flex-basis:100%;padding-left:14px}}
+/* 月セルの打刻時刻を隠さない。下端は顔要確認の件数専用の余白にする。 */
+.monthFaceCell :global(.amg-in){box-sizing:border-box;padding-bottom:10px}
+.monthFaceCell .monthBadge{bottom:1px;right:2px;font-size:9px;line-height:10px;padding:0 2px;border-radius:2px;background:#fff0d5;color:#7a4d04}
