@@ -1,3 +1,6 @@
+import { dayReports, snapshotOf } from '@/lib/workday-report';
+import { shiftDeviation, deviationText } from '@/lib/shift-deviation';
+import { WorkdayReportForm } from '@/components/WorkdayReportForm';
 import { availablePhotoIds } from '@/lib/punch-photo-data';
 import { requireManager } from '@/lib/auth';
 import Link from '@/components/IntentLink';
@@ -30,12 +33,13 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   ]);
   const store = stores.find((s) => s.id === Number(sp.store)) ?? stores[0];
   const staff = staffAll.filter(s => s.active && (!store || s.store_id === store.id));
-  const [nowBoard, punches, weekShifts, otherDayShifts, rates] = await Promise.all([
+  const [nowBoard, punches, weekShifts, otherDayShifts, rates, reports] = await Promise.all([
     d === now.date ? whoIsWorking(null, { staff: staffAll, punches: historyPunches, now }) : Promise.resolve(null),
     d >= historyFrom && d <= now.date ? Promise.resolve(historyPunches.filter(p => p.work_date === d)) : punchesBetween(d, d),
     publishedShifts(weekFrom, now.date, { storeId: store?.id }),
     d < weekFrom || d > now.date ? publishedShifts(d, d, { storeId: store?.id }) : Promise.resolve(null),
     ratesFor(staff.map(s => s.id)),
+    dayReports(d,d),
   ]);
   const photoIds=viewer.role==='admin'?await availablePhotoIds(punches.map(p=>p.id)):undefined;
   const shifts = otherDayShifts ?? weekShifts.filter(s => s.work_date === d);
@@ -58,7 +62,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
     const next = sh?.parts && sum.lastOut !== null && d === now.date ? sh.parts.find(([a], i) => i > 0 && Math.abs(sh.parts![i - 1][1] - sum.lastOut!) <= 15 && now.minute < a + 30) : undefined;
     if (next) flags.push(['re', `中抜け（${hm(next[0])}から）`]);
     else if (sh && sum.lastOut !== null && sum.lastOut < sh.end_min - 5) flags.push(['early', `早退 ${sh.end_min - sum.lastOut}分`]);
-    if (sh && sum.lastOut !== null && sum.lastOut > sh.end_min + 14) flags.push(['ot', `残業 ${sum.lastOut - sh.end_min}分`]);
+    if (sh && sum.lastOut !== null && sum.lastOut > sh.end_min + 14) flags.push(['ot', `シフト終了超過 ${sum.lastOut - sh.end_min}分`]);
     if (sum.segments.length > 1) flags.push(['re', `${sum.segments.length}回に分けて勤務`]);
     if (ps.some(isProvisionalOut)) flags.push(['late', '仮退勤・実績未確認']);
     if (d === now.date) {
@@ -66,7 +70,12 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
       if (limit.kind !== 'none') flags.push([limit.kind === 'stop' ? 'late' : 'ot', limit.kind === 'stop' ? '8時間：作業終了確認' : '7時間30分：退勤準備']);
     }
     if (d >= OVER8_FROM && sum.workMin > 480) flags.push(['ot', `8時間超（${(sum.workMin / 60).toFixed(1)}h）`]);
-    return { s, ps, sh, sum, cost, plan, flags };
+    const deviation = shiftDeviation(ps,d,sh?{start:sh.start_min,end:sh.end_min,parts:sh.parts}:null,d===now.date?now.minute:undefined);
+    const snapshot = snapshotOf(ps);
+    const report = reports?.find(r=>r.staff_id===s.id && r.work_date===d && r.punch_snapshot===snapshot);
+    if(deviation.reason!=='none') flags.push(['late',deviationText(deviation)]);
+    if(deviation.report!=='none') flags.push(['late',report ? report.status==='reviewed'?'超過報告確認済':'超過報告・確認待ち':deviation.report==='possible'?'休憩・退勤確認':'超過報告未提出']);
+    return { s, ps, sh, sum, cost, plan, flags, deviation, report, snapshot };
   }).filter((r) => r.ps.length || r.sh);
   // 直近2週間の退勤漏れ
   const missing: { name: string; date: string }[] = [];
@@ -175,6 +184,13 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
           <AddAttendance staff={staff.filter((s) => !rows.some((r) => r.s.id === s.id)).map((s) => ({ id: s.id, name: s.name }))} date={d} dateText={dateLabel(d)} />
         </div>
       )}
+      {rows.filter(r=>r.deviation.reason!=='none'||r.deviation.report!=='none').map(r=><section className="card" key={r.s.id}>
+        <b>{r.s.name}　{deviationText(r.deviation)}</b>
+        <p>シフト内 {r.deviation.insideMin}分／シフト外 {r.deviation.outsideMin}分／実績 {r.deviation.actualMin}分{r.deviation.uncertain?'（未確認・参考）':''}</p>
+        {r.deviation.report!=='none' && <p className="bad-t">{r.report?.status==='reviewed'?'超過勤務報告：確認済み':r.report?.status==='submitted'?'超過勤務報告：確認待ち':r.deviation.report==='possible'?'実際の休憩・退勤を確認':'超過勤務報告：未提出'}</p>}
+        {r.report && <p>報告理由：{r.report.reason}／作業内容：{r.report.work_details}／実休憩：{r.report.actual_break_min}分</p>}
+        {r.report?.status==='submitted' && <WorkdayReportForm date={d} snapshot={r.snapshot} staffId={r.s.id}/>}
+      </section>)}
       <p className="sub" style={{ marginTop: 12 }}>「直す」で管理者が打刻を直接直せます（スタッフからの修正申請の承認でも直ります）。直した打刻は「修正済み」と表示され、触れると修正前の時刻と理由を確認できます。</p>
     </>
   );

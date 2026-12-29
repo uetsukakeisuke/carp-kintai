@@ -6,7 +6,8 @@ import {
   hashPin, INITIAL_PIN, isManager, punchCodeOk, currentUser, requireAdmin,
 } from '@/lib/auth';
 import { sql, audit } from '@/lib/db';
-import { recordPunch, resolveWorkDay, decideCorrections, requestCorrections, upsertShift, addEmptyShifts, publishMonth, minWages, replaceDayPunches, addAttendanceBulk, listStores, hopePartsReady, LOCK } from '@/lib/data';
+import { recordPunch, resolveWorkDay, punchesBetween, publishedShifts, decideCorrections, requestCorrections, upsertShift, addEmptyShifts, publishMonth, minWages, replaceDayPunches, addAttendanceBulk, listStores, hopePartsReady, LOCK } from '@/lib/data';
+import { shiftDeviation, deviationText } from '@/lib/shift-deviation';
 import { reqLabels } from '@/components/PunchLog';
 import { minWageAt, wageAt, canPunch, type PunchKind } from '@/lib/calc';
 import { cleanParts, type Part } from '@/lib/shift-parts';
@@ -76,6 +77,19 @@ export async function checkPunchCodeAction(code: string): Promise<Result> {
   if (!u && !t) return { ok: false, error: 'ログインしてください' };
   return punchCodeOk(code) ? { ok: true } : { ok: false, error: CODE_ERR };
 }
+// 打刻保存後の警告。通知・シフト読込に失敗しても保存済みの打刻を失敗と扱わない。
+async function workDeviationNote(staffId:number,date:string,minute:number) {
+  try {
+    const [ps,plans]=await Promise.all([punchesBetween(date,date,staffId),publishedShifts(date,date,{staffId})]);
+    const plan=plans[0];
+    const x=shiftDeviation(ps,date,plan?{start:plan.start_min,end:plan.end_min,parts:plan.parts}:null,minute);
+    const note=(x.reason==='none'?'':`。${deviationText(x)}：実際の打刻を記録しました`) + (x.report==='required'?'。実働8時間超：勤務報告書の提出が必要です':x.report==='possible'?'。8時間超の可能性：実際の休憩・退勤を確認してください':'');
+    if(x.reason!=='none' || x.report!=='none') {
+      notifyLater({kind:'work_limit',key:`shift-deviation-mgr:${staffId}:${date}:${x.reason}:${x.report}`,title:'シフト外・超過勤務の確認',body:`スタッフ番号 ${staffId}、${date}${note}`,url:`/manage/attendance?d=${date}`,to:{managers:true}});
+    }
+    return note;
+  } catch { return '。打刻は保存済みです。シフトとの照合は確認待ちです'; }
+}
 export async function punchAction(kind: PunchKind, code: string, face?: FaceIn): Promise<Result> {
   const u = await requireUser();
   if (!KINDS.includes(kind)) return { ok: false, error: '打刻の種類が正しくありません' };
@@ -83,7 +97,7 @@ export async function punchAction(kind: PunchKind, code: string, face?: FaceIn):
   const f = faceOf(face);
   const r = await recordPunch(u.id, kind, 'mobile', f, face?.photo);
   revalidatePath('/me');
-  return r.ok ? { ok: true, message: punchMessage(kind, r.minute) + faceNote(f) + (r.photoSaved===true ? '（確認写真を保存しました）' : r.photoSaved===false ? '（打刻は記録済み・写真は保存できませんでした）' : '') + (r.replacedProvisional ? '。8時間の勤務上限で仮退勤処理されていました。今回の実際の退勤を記録しました' : '') + (r.over8 ? '。実働8時間超：勤怠の確認が必要です' : '') } : r;
+  return r.ok ? { ok: true, message: punchMessage(kind, r.minute) + faceNote(f) + (r.photoSaved===true ? '（確認写真を保存しました）' : r.photoSaved===false ? '（打刻は記録済み・写真は保存できませんでした）' : '') + (r.replacedProvisional ? '。8時間の勤務上限で仮退勤処理されていました。今回の実際の退勤を記録しました' : '') + await workDeviationNote(u.id,r.date,r.minute) } : r;
 }
 
 /** 店舗端末：その人の今日の状態を返す（打刻コードは、退勤以外を押したときに確かめる） */
@@ -103,7 +117,7 @@ export async function terminalPunchAction(staffId: number, code: string, kind: P
   const [s] = await sql<{ id: number }[]>`select id from staff where id = ${Number(staffId)} and active`;
   if (!s) return { ok: false, error: 'このスタッフは利用できません' };
   const r = await recordPunch(Number(staffId), kind, 'terminal', f, face?.photo);
-  return r.ok ? { ok: true, message: punchMessage(kind, r.minute) + faceNote(f) + (r.photoSaved===true ? '（確認写真を保存しました）' : r.photoSaved===false ? '（打刻は記録済み・写真は保存できませんでした）' : '') + (r.replacedProvisional ? '。8時間の勤務上限で仮退勤処理されていました。今回の実際の退勤を記録しました' : '') + (r.over8 ? '。実働8時間超：勤怠の確認が必要です' : '') } : r;
+  return r.ok ? { ok: true, message: punchMessage(kind, r.minute) + faceNote(f) + (r.photoSaved===true ? '（確認写真を保存しました）' : r.photoSaved===false ? '（打刻は記録済み・写真は保存できませんでした）' : '') + (r.replacedProvisional ? '。8時間の勤務上限で仮退勤処理されていました。今回の実際の退勤を記録しました' : '') + await workDeviationNote(Number(staffId),r.date,r.minute) } : r;
 }
 
 /** 打刻の修正を申請する。出勤・休憩開始・休憩終了・退勤を1回でまとめて申請できる */

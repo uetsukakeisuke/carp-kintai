@@ -1,0 +1,37 @@
+import {beforeAll,afterAll,it,expect,vi} from 'vitest';
+import {PGlite} from '@electric-sql/pglite';
+import {readFileSync} from 'node:fs';
+const mock=vi.hoisted(()=>({db:null as any}));
+vi.mock('server-only',()=>({}));
+vi.mock('./db',()=>{const q:any=async(parts:TemplateStringsArray,...args:unknown[])=>{const text=parts.reduce((s,p,i)=>s+(i?'$'+i:'')+p,'');if(text.includes('pg_advisory_xact_lock'))return [];return (await mock.db.query(text,args)).rows;};
+q.begin=async(f:any)=>{await mock.db.exec('begin');try{const r=await f(q);await mock.db.exec('commit');return r;}catch(e){await mock.db.exec('rollback');throw e;}};
+return {sql:q,audit:vi.fn()};});
+import {submitDayReport,reviewDayReport,dayReports,reportsReady,snapshotOf} from './workday-report';
+import {punchesBetween} from './data';
+const db=new PGlite(), D='2026-12-29';
+beforeAll(async()=>{mock.db=db;await db.exec(`create table staff(id int primary key,store_id int); insert into staff values(1,1),(2,1),(3,1);
+create table punches(id bigserial primary key, staff_id int, store_id int, work_date date, kind text, minute int, via text, face text, face_distance numeric, original_minute int, correction_reason text,voided bool default false);
+insert into punches(staff_id,store_id,work_date,kind,minute,via) values (1,1,'2026-12-29','in',540,'mobile'),(1,1,'2026-12-29','break_start',720,'mobile'),(1,1,'2026-12-29','break_end',780,'mobile'),(1,1,'2026-12-29','out',1140,'mobile'),(2,1,'2026-12-29','in',540,'mobile'),(2,1,'2026-12-29','out',1140,'mobile');`);},30000);
+afterAll(async()=>{await db.close();});
+it('テーブル未作成でも既存勤怠は読み取れ、報告保存は明示的に保留',async()=>{
+  expect(await reportsReady()).toBe(false);
+  expect(await dayReports(D,D,1)).toBeNull();
+  expect(await submitDayReport(1,D,'a'.repeat(64),'TEST','TEST')).toContain('未完了');
+  expect((await punchesBetween(D,D,1)).length).toBe(4);
+});
+it('保存時の実績再照合、実休憩確認、同一スナップショットの重複防止、確認と改訂検知',async()=>{
+  await db.exec(readFileSync('db/migrations/023_workday_reports.sql','utf8'));
+  const ps=await punchesBetween(D,D,1), snapshot=snapshotOf(ps);
+  expect(await submitDayReport(1,D,'0'.repeat(64),'TEST','TEST')).toContain('変更');
+  expect(await submitDayReport(2,D,snapshotOf(await punchesBetween(D,D,2)),'TEST','TEST')).toContain('休憩');
+  expect(await submitDayReport(1,D,snapshot,'TEST','TEST')).toBeNull();
+  expect(await submitDayReport(1,D,snapshot,'TEST','TEST')).toContain('既に');
+  expect(await reviewDayReport(3,1,D,snapshot,'TEST reviewed')).toBeNull();
+  expect(await dayReports(D,D,1)).toMatchObject([{status:'reviewed',actual_min:540,actual_break_min:60}]);
+  expect(await dayReports(D,D,2)).toEqual([]);
+  await db.exec("update punches set minute=1145 where staff_id=1 and kind='out'");
+  expect(await reviewDayReport(3,1,D,snapshot,'TEST')).toContain('変更');
+  const revised=snapshotOf(await punchesBetween(D,D,1));
+  expect(await submitDayReport(1,D,revised,'TEST revised','TEST')).toBeNull();
+  expect((await dayReports(D,D,1))?.length).toBe(2);
+});

@@ -34,7 +34,7 @@ export default async function PunchPage() {
   const hmm = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;
   return (
     <div className="narrow">
-      <DailyLimitBanner punches={day.punches.map(({ kind, minute }) => ({ kind, minute }))} date={day.date} minute={day.minute} serverNow={Date.now()} />
+      <DailyLimitBanner punches={day.punches.map(({ kind, minute, via, original_minute }) => ({ kind, minute, via, original_minute }))} plan={plan ? {start:plan.start_min,end:plan.end_min,parts:plan.parts}:null} date={day.date} minute={day.minute} serverNow={Date.now()} />
       {alert.kind === 'break' && (
         <div className="banner bad work-alert" role="alert">
           <span><b>休憩を取ってください。</b>{autoB ? <>出勤から{Math.floor(alert.min / 60)}時間{alert.min % 60}分たちました。まだなら45分以上休んでください。</> : <>休憩なしで{Math.floor(alert.min / 60)}時間{alert.min % 60}分働いています。</>}<b>{hmm(alert.outAt)}</b>になると仮の退勤記録が入ります。実際の退勤時刻を打刻してください。</span>

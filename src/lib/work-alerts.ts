@@ -1,10 +1,11 @@
 import 'server-only';
 import type postgres from 'postgres';
 import { sql, audit } from './db';
-import { LOCK, punchesBetween, resolveWorkDay } from './data';
+import { LOCK, punchesBetween, resolveWorkDay, publishedShifts } from './data';
 import { autoBreakDay, decideWorkDay } from './calc';
 import { addDays, jstParts, dateLabel, hm } from './time';
 import { workAlert, dailyLimit, AUTO_OUT_REASON, AUTO_OUT_REASON_B } from './work-rules';
+import { shiftDeviation, deviationText } from './shift-deviation';
 import { sendNow, notifyReady } from './notify';
 
 // 連続勤務の見回り：休憩なしで6時間を超えた人に「休憩を取ってください」、8時間に達した人は自動で退勤にする。
@@ -15,9 +16,10 @@ export async function checkWorkAlerts(force = false): Promise<{ breakAlerts: num
   lastRun = Date.now();
   const t = jstParts();
   const prev = addDays(t.date, -1);
-  const [staff, punches] = await Promise.all([
+  const [staff, punches, plans] = await Promise.all([
     sql<{ id: number; name: string }[]>`select id, name from staff where active`,
     punchesBetween(prev, t.date),
+    publishedShifts(prev,t.date),
   ]);
   const ready = await notifyReady();
   let breakAlerts = 0, autoOut = 0;
@@ -27,6 +29,13 @@ export async function checkWorkAlerts(force = false): Promise<{ breakAlerts: num
     const pp = mine.filter((p) => p.work_date === prev), tp = mine.filter((p) => p.work_date === t.date);
     const d = decideWorkDay(t, prev, pp.length ? pp[pp.length - 1].kind : 'none');
     const day = d.date === prev ? pp : tp;
+    const plan=plans.find(p=>p.staff_id===s.id && p.work_date===d.date);
+    const deviation=shiftDeviation(day,d.date,plan?{start:plan.start_min,end:plan.end_min,parts:plan.parts}:null,d.minute);
+    if (ready && deviation.reason!=='none') {
+      const body=`${s.name}さん：${deviationText(deviation)}。シフト内・外の実績を確認してください。実際の勤務時間は削りません。`;
+      await sendNow({kind:'work_limit',key:`shift-deviation:${s.id}:${d.date}:${deviation.reason}`,title:'シフト外勤務の確認',body,url:'/me/punch',to:{staffIds:[s.id]}});
+      await sendNow({kind:'work_limit',key:`shift-deviation-mgr:${s.id}:${d.date}:${deviation.reason}:${deviation.report}`,title:'シフト外勤務の確認',body,url:`/manage/attendance?d=${d.date}`,to:{managers:true}});
+    }
     const limit = dailyLimit(day, d.minute, d.date);
     if (ready && limit.kind !== 'none') {
       const stop = limit.kind === 'stop';
