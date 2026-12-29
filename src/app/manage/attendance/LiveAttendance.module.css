@@ -1,0 +1,18 @@
+.board{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:12px;margin:0 0 14px}
+.board header{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.board h2{font-size:1rem;margin:0}
+.board header span{font-size:.8rem}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:8px}
+.card{border:1px solid var(--line);border-left:4px solid var(--line);border-radius:9px;padding:8px;min-width:0}
+.card>div{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.card small{display:block;font-size:.8rem;margin-top:4px}
+.badge{font-size:.78rem;font-weight:700;border-radius:7px;padding:3px 6px;background:var(--surface)}
+.card[data-state=working]{border-left-color:var(--ok);background:var(--ok-soft)}
+.card[data-state=break],.card[data-state=gap],.card[data-state=absent]{border-left-color:var(--warn);background:var(--warn-soft)}
+.card[data-state=review]{border-left-color:var(--bad)}
+.warn{color:var(--bad)}
+.counts{display:flex;flex-wrap:wrap;gap:4px 8px;margin:7px 0}
+.counts span{font-size:.78rem;border:1px solid var(--line);padding:3px 6px;border-radius:7px}
+.other{margin-top:8px;border-top:1px solid var(--line);padding-top:6px}
+.other summary{cursor:pointer;font-size:.85rem;font-weight:600}
+.other .cards{margin-top:8px}

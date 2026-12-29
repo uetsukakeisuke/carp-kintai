@@ -5,8 +5,8 @@ import { WorkdayReportForm } from '@/components/WorkdayReportForm';
 import { availablePhotoIds } from '@/lib/punch-photo-data';
 import { requireManager } from '@/lib/auth';
 import Link from '@/components/IntentLink';
-import { listStores, listStaff, punchesBetween, publishedShifts, listCorrections, ratesFor, whoIsWorking } from '@/lib/data';
-import { NowWorking } from '@/components/NowWorking';
+import { listStores, listStaff, punchesBetween, publishedShifts, listCorrections, ratesFor } from '@/lib/data';
+import { LiveAttendance } from './LiveAttendance';
 import { summarizeDay, autoBreakDay, laborCost, wageAt, planCost, type PunchKind } from '@/lib/calc';
 import { jstParts, addDays, dateLabel, hm, yen, WD, weekday } from '@/lib/time';
 import { STATE_LABEL, reqLabels } from '@/components/PunchLog';
@@ -34,8 +34,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   const store = stores.find((s) => s.id === Number(sp.store)) ?? stores[0];
   const staff = staffAll.filter(s => s.active && (!store || s.store_id === store.id));
   const punchPromise = d >= historyFrom && d <= now.date ? Promise.resolve(historyPunches.filter(p => p.work_date === d)) : punchesBetween(d, d);
-  const [nowBoard, punches, weekShifts, otherDayShifts, rates, reports, photoIds] = await Promise.all([
-    d === now.date ? whoIsWorking(null, { staff: staffAll, punches: historyPunches, now }) : Promise.resolve(null),
+  const [punches, weekShifts, otherDayShifts, rates, reports, photoIds] = await Promise.all([
     punchPromise,
     publishedShifts(weekFrom, now.date, { storeId: store?.id }),
     d < weekFrom || d > now.date ? publishedShifts(d, d, { storeId: store?.id }) : Promise.resolve(null),
@@ -114,6 +113,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   return (
     <>
       <AttendanceTabs active="day" store={store?.id} />
+      {store && <LiveAttendance key={store.id} storeId={store.id} />}
       <div className="attendance-quick"><Link className="btn" href={`/manage/attendance/month?store=${store?.id}&ym=${d.slice(0,7)}`}>月の実績・人件費予算</Link><Link className="btn ghost" href={`/manage/attendance?store=${store?.id}&d=${d}${extendedReview?'':'&review=1'}`}>{extendedReview?'通常表示に戻す':'詳細自動チェック（過去履歴）'}</Link></div>
       <form className="row attendance-date" style={{ gap: 8, marginBottom: 8 }} action="/manage/attendance">
         <input type="hidden" name="store" value={store?.id} />
@@ -156,7 +156,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
         {stores.length > 1 && stores.map((s) => <Link key={s.id} className={`btn${s.id === store?.id ? ' primary' : ''}`} href={`/manage/attendance?store=${s.id}&d=${d}`}>{s.name}</Link>)}
       </div>
       <FaceCheckOverview punches={weekPunches} staff={staff} storeId={store?.id} period="直近2週間" />
-      {nowBoard && <div style={{ marginBottom: 14 }}><NowWorking initial={nowBoard} /></div>}
+
       <div className="grid-wrap"><table className="tbl stack attendance-list" style={{ minWidth: 760 }}>
         <thead><tr><th>スタッフ</th><th>予定</th><th>打刻</th><th>休憩</th><th>実働</th><th>状態</th><th>人件費</th><th /></tr></thead>
         <tbody>

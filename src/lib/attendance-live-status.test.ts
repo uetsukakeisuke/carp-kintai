@@ -1,0 +1,28 @@
+import {describe,it,expect} from 'vitest';
+import {attendanceLiveBoard} from './attendance-live-status';
+import type {PunchKind} from './calc';
+const today='2026-12-30', yesterday='2026-12-29';
+const staff=[{id:1,name:'A',active:true,store_id:2},{id:2,name:'B',active:true,store_id:2},{id:3,name:'C',active:true,store_id:3},{id:4,name:'D',active:false,store_id:2}];
+const p=(kind:PunchKind,minute:number,extra={})=>({staff_id:1,store_id:2,work_date:today,kind,minute,...extra});
+const plan={staff_id:1,store_id:2,work_date:today,start_min:540,end_min:1020};
+const board=(events:ReturnType<typeof p>[],plans:typeof plan[]=[],minute=900)=>attendanceLiveBoard(staff,events,plans,{date:today,minute},2);
+describe('管理者：現在の打刻状態',()=>{
+ it('未打刻・シフトなしも表示、他店・退職者は除外',()=>expect(board([]).rows.map(x=>[x.id,x.state])).toEqual([[1,'none'],[2,'none']]));
+ it('予定前',()=>expect(board([],[plan],300).rows[0].state).toBe('before'));
+ it('予定後、終了後も未出勤',()=>expect(board([],[plan],1100).rows[0].state).toBe('absent'));
+ it('出勤中',()=>expect(board([p('in',540)]).rows[0].state).toBe('working'));
+ it('休憩中',()=>expect(board([p('in',540),p('break_start',600)]).rows[0].state).toBe('break'));
+ it('休憩明け勤務中',()=>expect(board([p('in',540),p('break_start',600),p('break_end',650)]).rows[0].detail).toContain('休憩終了'));
+ it('退勤済み',()=>expect(board([p('in',540),p('out',600)]).rows[0].state).toBe('done'));
+ it('同日再出勤の最新状態',()=>expect(board([p('in',210),p('out',270),p('in',780)]).rows[0]).toMatchObject({state:'working',detail:'13:00 出勤'}));
+ it('分割シフトの途中は再出勤待ち',()=>expect(board([p('in',210),p('out',270)],[{...plan,start_min:210,end_min:900,parts:[[210,270],[780,900]]} as typeof plan],600).rows[0].state).toBe('gap'));
+ it('仮退勤は確定扱いしない',()=>expect(board([p('in',540),p('out',600,{via:'auto',original_minute:null})]).rows[0].state).toBe('review'));
+ it('前日の未退勤は今日勤務していても警告',()=>expect(board([p('in',540,{work_date:yesterday}),p('in',600)]).rows[0]).toMatchObject({state:'working',warning:'前日の打刻要確認'}));
+ it('翌05:00前の前日勤務続き',()=>expect(board([p('in',1380,{work_date:yesterday})],[],120).rows[0]).toMatchObject({state:'working',detail:'前日勤務 23:00 出勤'}));
+ it('翌05:00後は前日の退勤漏れを警告',()=>expect(board([p('in',1380,{work_date:yesterday})],[],300).rows[0]).toMatchObject({state:'review'}));
+ it('前日の仮退勤未解決時、本日シフトがあっても要確認',()=>expect(board([p('in',540,{work_date:yesterday}),p('out',600,{work_date:yesterday,via:'auto',original_minute:null})],[plan]).rows[0]).toMatchObject({state:'review',warning:'前日の打刻要確認'}));
+ it('不正な打刻並びを要確認',()=>expect(board([p('out',540)]).rows[0].state).toBe('review'));
+ it('未来の打刻を要確認',()=>expect(board([p('in',999)]).rows[0].state).toBe('review'));
+ it('応援先で打刻した他店スタッフも表示',()=>expect(board([p('in',540,{staff_id:3})]).rows.map(x=>x.id)).toEqual([1,2,3]));
+ it('現在日時は実績ページ日付に依存しない',()=>expect(board([],[],900)).toMatchObject({date:today,asOf:'15:00'}));
+});
