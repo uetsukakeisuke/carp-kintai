@@ -6,10 +6,11 @@ import {
   hashPin, INITIAL_PIN, isManager, punchCodeOk, currentUser, requireAdmin,
 } from '@/lib/auth';
 import { sql, audit } from '@/lib/db';
-import { recordPunch, resolveWorkDay, decideCorrections, requestCorrections, upsertShift, publishMonth, minWages, replaceDayPunches, listStores, hopePartsReady, LOCK } from '@/lib/data';
+import { recordPunch, resolveWorkDay, decideCorrections, requestCorrections, upsertShift, addEmptyShifts, publishMonth, minWages, replaceDayPunches, listStores, hopePartsReady, LOCK } from '@/lib/data';
 import { reqLabels } from '@/components/PunchLog';
 import { minWageAt, wageAt, canPunch, type PunchKind } from '@/lib/calc';
 import { cleanParts, type Part } from '@/lib/shift-parts';
+import { validateBulkShift } from '@/lib/shift-bulk';
 import { previewImport, applyImport, MAX_FILE as MAX_IMPORT_FILE, type ImportPreview } from '@/lib/shift-import-data';
 import { daysInMonth, ymd, jstParts, dateLabel, hm } from '@/lib/time';
 import { importPayslipFiles, assignPayslips, rotateImportSecret, setSlipPin, unlockSlips, lockSlips, resetSlipPin } from '@/lib/payslips';
@@ -174,6 +175,16 @@ export async function saveShiftAction(storeId: number, staffId: number, date: st
   const r = await upsertShift(u.id, { storeId, staffId, date, start, end, parts: keep });
   if (r.live) shiftLive(staffId, date, `${hm(start)}〜${hm(end)}`);
   return { ok: true, message: r.live ? '公開中のシフトに反映しました（本人に通知）' : undefined };
+}
+export async function saveBulkShiftAction(storeId: number, staffId: number, dates: string[], start: number, end: number): Promise<Result> {
+  const u = await requireManager();
+  const c = validateBulkShift({ storeId, staffId, dates, start, end });
+  if (!c) return { ok: false, error: '同じ月の2日以上と正しい勤務時間を選んでください。' };
+  const result = await addEmptyShifts(u.id, c);
+  if (!result.ok) return result;
+  if (result.live) for (const date of c.dates) shiftLive(c.staffId, date, `${hm(start)}〜${hm(end)}`);
+  revalidatePath('/manage/shifts');
+  return { ok: true, message: `${c.dates.length}日分を${result.live ? '公開中のシフトに反映' : '一括保存'}しました` };
 }
 /** 公開中のシフトを店長が直したとき：画面を新しくして、本人に知らせる（今日以降の分だけ） */
 function shiftLive(staffId: number, date: string, what: string | null) {

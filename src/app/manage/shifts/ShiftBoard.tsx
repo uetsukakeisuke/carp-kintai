@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { saveShiftAction, deleteShiftAction, publishAction } from '@/app/actions';
+import { saveShiftAction, saveBulkShiftAction, deleteShiftAction, publishAction } from '@/app/actions';
 import { planCost, wageAt, minWageAt, type WageRate, type MinWage } from '@/lib/calc';
 import { useToast } from '@/components/Toast';
 import { call } from '@/lib/call';
@@ -52,6 +52,12 @@ export function ShiftBoard(p: {
   const hopes = useMemo(() => Object.fromEntries(p.hopes.map((c) => [`${c.staff_id}|${c.work_date}`, { s: c.start_min, e: c.end_min, parts: c.parts ?? null } as Sh])), [p.hopes]);
   const [ed, setEd] = useState<{ staffId: number; d: number; s: number; e: number; had: boolean; parts?: Part[] | null } | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulk, setBulk] = useState<{ staffId: number; days: number[]; anchor: number } | null>(null);
+  const [bulkEd, setBulkEd] = useState<{ s: number; e: number } | null>(null);
+  const [bulkError, setBulkError] = useState('');
+  const clearBulk = () => { setBulk(null); setBulkError(''); };
+  const endBulk = () => { setBulkMode(false); clearBulk(); };
   const [view, setView] = useState<View>('month');
   const todayInMonth = p.today.startsWith(`${p.year}-${String(p.month).padStart(2, '0')}-`);
   const todayD = todayInMonth ? Number(p.today.slice(8)) : 1;
@@ -74,7 +80,7 @@ export function ShiftBoard(p: {
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [pending]);
-  const changeView = (v: View) => { setView(v); try { localStorage.setItem(window.innerWidth < 761 ? 'kintai-shift-view-mobile-v2' : 'kintai-shift-view', v); } catch {} };
+  const changeView = (v: View) => { if (v === 'day') endBulk(); setView(v); try { localStorage.setItem(window.innerWidth < 761 ? 'kintai-shift-view-mobile-v2' : 'kintai-shift-view', v); } catch {} };
   const showDay = (d: number) => { setSel(d); changeView('day'); };
   const days = Array.from({ length: nd }, (_, i) => i + 1);
 
@@ -136,6 +142,41 @@ export function ShiftBoard(p: {
     const cur = get(staffId, d), h = hopes[`${staffId}|${key(d)}`];
     // シフトがまだない日は、希望（授業のコマで選んだ日はそのコマ）を初めの値にする
     setEd({ staffId, d, s: cur?.s ?? h?.s ?? 600, e: cur?.e ?? h?.e ?? 1020, had: !!cur, parts: cur ? cur.parts ?? null : h?.parts ?? null });
+  };
+  const selected = (id: number, d: number) => bulk?.staffId === id && bulk.days.includes(d);
+  const clickCell = (e: React.MouseEvent<HTMLButtonElement>, staffId: number, d: number) => {
+    if (pending) return;
+    if (!bulkMode && !e.ctrlKey && !e.metaKey && !e.shiftKey) { open(staffId, d); return; }
+    setBulkMode(true);
+    setBulkError('');
+    if (get(staffId, d)) { setBulkError('登録済みのシフトは一括追加できません。通常の編集で変更してください。'); return; }
+    if (bulk && bulk.staffId !== staffId) { setBulkError('同じスタッフの日付を選んでください。別のスタッフを選ぶには選択を解除してください。'); return; }
+    if (e.shiftKey && bulk) {
+      const range = days.filter(x => x >= Math.min(bulk.anchor, d) && x <= Math.max(bulk.anchor, d));
+      if (range.some(x => get(staffId, x))) { setBulkError('範囲に登録済みのシフトがあります。空いている日だけを選んでください。'); return; }
+      setBulk({ ...bulk, days: [...new Set([...bulk.days, ...range])].sort((a, b) => a - b) });
+    } else {
+      const next = selected(staffId, d) ? bulk!.days.filter(x => x !== d) : [...(bulk?.days ?? []), d].sort((a, b) => a - b);
+      setBulk(next.length ? { staffId, days: next, anchor: d } : null);
+    }
+  };
+  const toggleBulk = () => {
+    if (bulkMode) { endBulk(); return; }
+    setBulkMode(true);
+    if (view === 'day' || (view === 'month' && window.innerWidth < 761)) changeView('week');
+  };
+  const saveBulk = () => {
+    if (!bulk || !bulkEd || pending || bulk.days.length < 2 || bulkEd.e <= bulkEd.s) return;
+    const { staffId, days: selectedDays } = bulk, { s, e } = bulkEd;
+    setBulkError('');
+    start(async () => {
+      const r = await call(() => saveBulkShiftAction(p.store.id, staffId, selectedDays.map(key), s, e));
+      if (!r.ok) { setBulkError(r.error); toast(r.error); return; }
+      setShifts(x => { const next = { ...x }; for (const d of selectedDays) next[`${staffId}|${key(d)}`] = { s, e, parts: null }; return next; });
+      setBulkEd(null); endBulk();
+      toast(r.message ?? '一括保存しました');
+      router.refresh();
+    });
   };
   const save = (del = false) => {
     if (!ed) return;
@@ -206,6 +247,17 @@ export function ShiftBoard(p: {
         </span>
       </div>
 
+      <div className="bulk-shift-controls">
+        <button type="button" className={`btn${bulkMode ? ' primary' : ''}`} aria-pressed={bulkMode} disabled={pending} onClick={toggleBulk}>{bulkMode ? '複数選択を終了' : '複数選択'}</button>
+        {bulkMode ? <>
+          <span className="bulk-shift-count" aria-live="polite">{bulk ? `${names[bulk.staffId]}：${bulk.days.length}日選択` : '0日選択'}</span>
+          <button type="button" className="btn" disabled={!bulk || pending} onClick={clearBulk}>選択解除</button>
+          <button type="button" className="btn primary" disabled={!bulk || bulk.days.length < 2 || pending} onClick={() => { setBulkError(''); setBulkEd({ s: 600, e: 1020 }); }}>まとめて編集</button>
+          <p className="sub">同じスタッフの空いている日を選んでください。PCではCtrl（Macは⌘）で個別選択、Shiftで範囲選択できます。</p>
+          {bulk && <p className="sub bulk-shift-dates">選択日：{bulk.days.map(d => `${p.month}/${d}`).join('、')}</p>}
+        </> : <span className="sub">空白のマスを複数選び、同じ勤務時間を一括入力できます。</span>}
+        {bulkError && !bulkEd && <p className="err" role="alert">{bulkError}</p>}
+      </div>
       {view === 'day' && (() => {
         const d = sel, w = wd(d);
         const people = p.staff.map((st) => ({ st, sh: get(st.id, d), h: hopes[`${st.id}|${key(d)}`] }))
@@ -301,8 +353,8 @@ export function ShiftBoard(p: {
                         if (!inM(d)) return <td key={d} className="out" />;
                         const sh = get(st.id, d), h = hopes[`${st.id}|${key(d)}`];
                         return (
-                          <td key={d} className={`${h ? 'hope' : ''}${mismatch(st.id, d) ? ' mis' : ''}`}>
-                            <button type="button" onClick={() => open(st.id, d)} aria-label={`${st.name} ${p.month}月${d}日`}>
+                          <td key={d} className={`${h ? 'hope' : ''}${mismatch(st.id, d) ? ' mis' : ''}${selected(st.id, d) ? ' bulk-selected' : ''}`}>
+                            <button type="button" onClick={e => clickCell(e, st.id, d)} aria-pressed={bulkMode ? selected(st.id, d) : undefined} aria-label={`${st.name} ${p.month}月${d}日`}>
                               {sh ? <span className={`wchip num${isSplit(sh.parts) ? ' split' : ''}`} title={isSplit(sh.parts) ? partsText(sh.parts, '\n') : undefined}><span>{hs(sh.s)}</span><span>{hs(sh.e)}</span></span> : h ? <span className={`whope num${isSplit(h.parts) ? ' split' : ''}`} title={h.parts ? hopeText(h) : undefined}>{hs(h.s)}<br />{hs(h.e)}</span> : null}
                             </button>
                           </td>);
@@ -360,8 +412,8 @@ export function ShiftBoard(p: {
                     {days.map((d) => {
                       const sh = get(st.id, d), h = hopes[`${st.id}|${key(d)}`];
                       return (
-                        <td key={d} className={`c${h ? ' hope' : ''}${mismatch(st.id, d) ? ' mis' : ''}`}>
-                          <button onClick={() => open(st.id, d)} aria-label={`${st.name} ${p.month}月${d}日`}>
+                        <td key={d} className={`c${h ? ' hope' : ''}${mismatch(st.id, d) ? ' mis' : ''}${selected(st.id, d) ? ' bulk-selected' : ''}`}>
+                          <button onClick={e => clickCell(e, st.id, d)} aria-pressed={bulkMode ? selected(st.id, d) : undefined} aria-label={`${st.name} ${p.month}月${d}日`}>
                             {sh ? <span className={`mchip num${isSplit(sh.parts) ? ' split' : ''}`} title={isSplit(sh.parts) ? partsText(sh.parts, '\n') : undefined}><span>{hs(sh.s)}</span><span>{hs(sh.e)}</span></span> : h ? <span className={`mhope num${isSplit(h.parts) ? ' split' : ''}`} title={h.parts ? hopeText(h) : undefined}>{hs(h.s)}<br />{hs(h.e)}</span> : null}
                           </button>
                         </td>);
@@ -393,6 +445,33 @@ export function ShiftBoard(p: {
       </details>
 
       <p className="sub" style={{ marginTop: 12 }}>人件費＝時給×実働時間。実働時間は、6時間超で45分、8時間超で60分の休憩を自動で差し引いた時間です（深夜・残業の割増や交通費は入れていません）。スマレジから取り込んだシフトと、授業のコマで出た希望から「希望どおり」で入れたシフトは、時間帯どおりに数えます（休憩を自動で引かず、「8:45〜10:15・10:30〜12:00」のように分かれた日は間の時間を入れません。分かれた日はマスに点線の印）。</p>
+
+      {bulk && bulkEd && (() => {
+        const st = p.staff.find(x => x.id === bulk.staffId)!;
+        const valid = bulkEd.e > bulkEd.s;
+        const outside = bulk.days.filter(d => { const h = hopes[`${st.id}|${key(d)}`]; return h ? !within(bulkEd, h) : submittedSet.has(st.id); });
+        const added = valid ? bulk.days.reduce((a, d) => a + costOf(st, d, bulkEd).total, 0) : 0;
+        const over = valid ? bulk.days.filter(d => totals.dayCost[d] + costOf(st, d, bulkEd).total > budgetOf(d)) : [];
+        return <div className="scrim" onClick={e => { if (!pending && e.target === e.currentTarget) setBulkEd(null); }}>
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="bulkT">
+            <h3 id="bulkT">{st.name}：{bulk.days.length}日をまとめて編集</h3>
+            <p className="meta">対象日：{bulk.days.map(d => `${p.month}/${d}（${WD[wd(d)]}）`).join('、')}</p>
+            <div className="hopebox ok">選択した未登録の日に同じ勤務時間を追加します。登録済みのシフトは上書きしません。{status !== 'draft' && '公開済みの月はスタッフにもすぐ反映されます。'}</div>
+            <div className="pats">{PATTERNS.map(pt => <button key={pt.n} disabled={pending} onClick={() => setBulkEd({ s: pt.s, e: pt.e })}><b>{pt.n}</b><span className="num">{hs(pt.s)}-{hs(pt.e)}</span></button>)}</div>
+            <div className="row">
+              <label htmlFor="bulkStart" className="sub">開始</label>
+              <select id="bulkStart" className="sel" disabled={pending} value={bulkEd.s} onChange={e => setBulkEd({ ...bulkEd, s: Number(e.target.value) })}>{TIMES.map(x => <option key={x} value={x}>{hm(x)}</option>)}</select>
+              <label htmlFor="bulkEnd" className="sub">終了</label>
+              <select id="bulkEnd" className="sel" disabled={pending} value={bulkEd.e} onChange={e => setBulkEd({ ...bulkEd, e: Number(e.target.value) })}>{TIMES.map(x => <option key={x} value={x}>{hm(x)}</option>)}</select>
+            </div>
+            {!valid && <p className="err">終了時刻を開始時刻より後にしてください。</p>}
+            {valid && outside.length > 0 && <p className="err" style={{ color: 'var(--warn)' }}>出勤希望と異なる日：{outside.map(d => `${d}日`).join('、')}。本人に確認してから確定してください。</p>}
+            {valid && <div className={`delta${totals.cost + added > budget || over.length ? ' over' : ''}`}>月の予定人件費 {yen(totals.cost)} → <b>{yen(totals.cost + added)}</b>（+{yen(added)}）{over.length > 0 && <><br />日予算超過：{over.map(d => `${d}日`).join('、')}</>}</div>}
+            {bulkError && <p className="err" role="alert">{bulkError}</p>}
+            <div className="actions"><button type="button" className="btn" disabled={pending} onClick={() => setBulkEd(null)}>キャンセル</button><button type="button" className="btn primary" disabled={pending || !valid} onClick={saveBulk}>{pending ? '保存中…' : `${bulk.days.length}日分を保存する`}</button></div>
+          </div>
+        </div>;
+      })()}
 
       {ed && (() => {
         const st = p.staff.find((x) => x.id === ed.staffId)!;

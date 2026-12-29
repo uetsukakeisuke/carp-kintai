@@ -4,6 +4,7 @@ import { sql, audit } from './db';
 import { nextKinds, autoBreakDay, decideWorkDay, type Punch, type PunchKind, type WageRate } from './calc';
 import { addDays, DAY_BOUNDARY_MIN, jstParts, ymd, daysInMonth } from './time';
 import { cleanParts, type Part } from './shift-parts';
+import type { BulkShift } from './shift-bulk';
 
 export interface Store { id: number; name: string; sort: number; active: boolean; budget_weekday: number; budget_friday: number; budget_weekend: number }
 export interface StaffRow {
@@ -238,6 +239,43 @@ export async function upsertShift(actorId: number, c: { storeId: number; staffId
       on conflict (staff_id, work_date) do update set store_id = excluded.store_id, start_min = excluded.start_min, end_min = excluded.end_min, updated_at = now()`;
   await audit(actorId, 'shift_edit', c);
   return { live: false };
+}
+
+/** 一括追加は1トランザクション。既存シフトは店舗をまたいでも上書きしない。 */
+export async function addEmptyShifts(actorId: number, c: BulkShift): Promise<{ ok: true; live: boolean } | { ok: false; error: string }> {
+  const [y, m] = c.dates[0].split('-').map(Number);
+  const occupied = new Error('選択した日に登録済みのシフトがあります。すべて未変更です。画面を更新して選び直してください。');
+  const invalidStaff = new Error('スタッフまたは店舗が変更されました。画面を更新してください。');
+  try {
+    const live = await sql.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(${LOCK.month}, ${monthKey(c.storeId, y, m)})`;
+      const [staff] = await tx`select id from staff where id = ${c.staffId} and store_id = ${c.storeId} and active for update`;
+      const [store] = await tx`select id from stores where id = ${c.storeId} and active`;
+      if (!staff || !store) throw invalidStaff;
+      const [period] = await tx<{ status: string }[]>`insert into shift_periods (store_id, year, month) values (${c.storeId}, ${y}, ${m})
+        on conflict (store_id, year, month) do update set store_id = excluded.store_id returning status`;
+      const live = period.status !== 'draft';
+      // 下書きだけでなく公開版も確認。別店舗で登録済みの日も保護する。
+      for (const date of c.dates) {
+        const existing = await tx`select staff_id from shifts where staff_id = ${c.staffId} and work_date = ${date}
+          union all select staff_id from published_shifts where staff_id = ${c.staffId} and work_date = ${date}`;
+        if (existing.length) throw occupied;
+        for (const t of live ? ['shifts', 'published_shifts'] : ['shifts']) {
+          const inserted = await tx`insert into ${tx(t)} (staff_id, work_date, store_id, start_min, end_min)
+            values (${c.staffId}, ${date}, ${c.storeId}, ${c.start}, ${c.end})
+            on conflict (staff_id, work_date) do nothing returning staff_id`;
+          if (!inserted.length) throw occupied;
+        }
+      }
+      await tx`insert into audit_log (actor_id, action, detail) values (${actorId}, 'shift_bulk_add', ${tx.json({ ...c, live })})`;
+      return live;
+    });
+    return { ok: true, live };
+  } catch (e) {
+    if (e === occupied) return { ok: false, error: occupied.message };
+    if (e === invalidStaff) return { ok: false, error: invalidStaff.message };
+    throw e;
+  }
 }
 
 export async function publishMonth(actorId: number, storeId: number, year: number, month: number) {

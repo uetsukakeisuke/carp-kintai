@@ -40,3 +40,8 @@ describe('travel expense intake',()=>{
   expect(cleanClaim({...valid,claim_type:'unknown'},'2026-12-29').ok).toBe(false);
  });
 });
+
+it('OCR候補を使った申請は照合の明示が必須',()=>{
+ expect(cleanClaim({...valid,ocr_used:'1',ocr_confirmed:''},'2026-12-29').ok).toBe(false);
+ expect(cleanClaim({...valid,ocr_used:'1',ocr_confirmed:'yes'},'2026-12-29').ok).toBe(true);
+});

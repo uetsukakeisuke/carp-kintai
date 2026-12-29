@@ -6,6 +6,7 @@ export type ClaimInput = {receipt_date:string;payee:string;payee_key:string;cate
 const clean=(v:unknown,n:number)=>typeof v==='string'?v.trim().replace(/[\r\n\t]+/g,' ').slice(0,n):'';
 export const payeeKey=(v:string)=>v.normalize('NFKC').toLowerCase().replace(/[\s　]+/g,'');
 export function cleanClaim(raw:Record<string,unknown>, today:string):{ok:true;value:ClaimInput}|{ok:false;error:string}{
+ if(raw.ocr_used==='1'&&raw.ocr_confirmed!=='yes')return {ok:false,error:'自動入力した内容を領収書と照合してください'};
  const receipt_date=clean(raw.receipt_date,10),payee=clean(raw.payee,100);
  let purpose=clean(raw.purpose,200);
  let category=CATEGORIES.find(c=>c===raw.category);
