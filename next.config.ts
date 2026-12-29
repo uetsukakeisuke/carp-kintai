@@ -4,8 +4,8 @@ const config: NextConfig = {
   // デプロイごとの番号。古い画面のまま操作したときは、自動で読み込み直す（固まるのを防ぐ）
   deploymentId: process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_GIT_COMMIT_SHA || undefined,
   // 給与報告のひな形（Excel）をサーバーに同梱する
-  outputFileTracingIncludes: { '/api/report': ['./templates/**'] },
-  serverExternalPackages: ['bcryptjs', 'unpdf'],
+  outputFileTracingIncludes: { '/api/report': ['./templates/**'], '/api/manage/shift-pdf': ['./node_modules/@fontsource/biz-udpgothic/400.css', './node_modules/@fontsource/biz-udpgothic/files/*-400-normal.woff'] },
+  serverExternalPackages: ['bcryptjs', 'unpdf', 'pdfkit'],
   // 給与明細PDFの手動アップロード用
   experimental: {
     serverActions: { bodySizeLimit: '5mb' },
