@@ -145,9 +145,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           const qs = myReqs.filter((q) => q.status === st).sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
           return qs.length ? <div key={st} className={`reqst q-${st}`}>{reqLabels(qs, sel).map(([a, b]) => `${a} ${b}`).join('・')} に修正 ・ {st === 'pending' ? '承認待ち' : st === 'approved' ? '承認されました' : '却下されました'}</div> : null;
         })}
-        {sel <= now.date && (s.firstIn !== null || sh) && (
+        {sel <= now.date && (ps.length>0 || sh) && (
           <CorrectionForm key={sel} autoBreakOn={autoBreakDay(sel)} breakNow={enteredBreak(ps)} allPunches={ps.map(({kind,minute})=>({kind,minute}))} date={sel} current={(['in', 'break_start', 'break_end', 'out'] as PunchKind[]).map((k) => ({ kind: k, minute: ps.find((p) => p.kind === k)?.minute ?? null }))}
-            shiftOutside={deviation.reason!=='none' && !!sh && s.segments.length <= 1} suggested={ps.some(isProvisionalOut) && s.segments.length === 1 ? 'out' : s.state === 'done' && autoBreakDay(sel) ? [] : s.state === 'missing' ? 'out' : s.firstIn === null && sel < now.date ? ['in', 'out'] : 'in'} planStart={sh?.start_min ?? null} planEnd={sh?.end_min ?? null} />
+            shiftOutside={deviation.reason!=='none' && !!sh && s.segments.length <= 1} suggested={ps.some(isProvisionalOut) && s.segments.length === 1 ? 'out' : s.state === 'done' && autoBreakDay(sel) ? [] : s.state === 'missing' ? (ps.at(-1)?.kind==='break_start'&&!autoBreakDay(sel)?['break_end','out']:'out') : s.firstIn === null && sel < now.date ? (s.lastOut!==null||ps.some(p=>p.kind==='out')?'in':['in','out']) : 'in'} planStart={sh?.start_min ?? null} planEnd={sh?.end_min ?? null} />
         )}
         <div className="cdday">
           <div className="brief-h"><b>この日の予定</b></div>

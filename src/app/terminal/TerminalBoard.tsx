@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { terminalStateAction, terminalPunchAction, disableTerminalAction, checkPunchCodeAction } from '@/app/actions';
 import { allowedActualPunches } from '@/lib/work-rules';
@@ -9,6 +9,9 @@ import { Clock } from '@/components/Clock';
 import { PunchButtons } from '@/components/PunchButtons';
 import { PunchLog, STATE_LABEL, PUNCH_LABEL } from '@/components/PunchLog';
 import { useToast } from '@/components/Toast';
+import { terminalPriorPunchesAction } from '@/app/prior-punch-actions';
+import { PriorPunchReview } from '@/components/PriorPunchReview';
+import type {PriorIssue} from '@/lib/prior-punch';
 import { call } from '@/lib/call';
 import type { FacePunchResult } from '@/lib/punch-photo';
 import { FaceStep } from '@/components/FaceStep';
@@ -20,11 +23,13 @@ type Row = { id: number; name: string; date: string; state: string; plan: { star
 
 export function TerminalBoard({ storeName, rows, managers, photosEnabled = false }: { photosEnabled?:boolean; storeName: string; rows: Row[]; managers: { id: number; name: string }[] }) {
   const router = useRouter();
+  const selectedId=useRef<number|null>(null);
   const [sel, setSel] = useState<Row | null>(null);
   const [pin, setPin] = useState('');
   const [punches, setPunches] = useState<{ kind: PunchKind; minute: number }[] | null>(null);
   const [day, setDay] = useState(''); // その打刻の勤務日（休憩を打刻する日かどうか）
   const [faceKind, setFaceKind] = useState<PunchKind | null>(null);
+  const [priorReview,setPriorReview]=useState<{kind:PunchKind;face:FacePunchResult;issues:PriorIssue[];count:number;pending:number;unavailable:boolean}|null>(null);
   const [codeKind, setCodeKind] = useState<PunchKind | null>(null); // 打刻コードを入れている打刻
   // 店舗端末では顔認証の準備を最初にしておく
   useEffect(() => { const t = setTimeout(() => loadFace().catch(() => {}), 2000); return () => clearTimeout(t); }, []);
@@ -44,12 +49,13 @@ export function TerminalBoard({ storeName, rows, managers, photosEnabled = false
   // 放置されたら閉じる（他の人が続けて押さないように）
   useEffect(() => { if (!sel) return; const t = setTimeout(() => close(), 45000); return () => clearTimeout(t); }, [sel, punches]); // eslint-disable-line
 
-  const close = () => { setSel(null); setPin(''); setPunches(null); setErr(''); setFaceKind(null); setCodeKind(null); };
+  const close = () => { selectedId.current=null;setSel(null); setPin(''); setPunches(null); setErr(''); setFaceKind(null); setCodeKind(null); setPriorReview(null); };
   // 名前を押したら、その人の今日の状態を読み込む
   const open = (r: Row) => {
-    setSel(r); setErr('');
+    selectedId.current=r.id;setSel(r); setErr('');
     start(async () => {
       const x = await call(() => terminalStateAction(r.id));
+      if(selectedId.current!==r.id)return;
       if (!x.ok) { setErr(x.error); return; }
       setDay(x.date); setPunches(x.punches);
     });
@@ -63,6 +69,7 @@ export function TerminalBoard({ storeName, rows, managers, photosEnabled = false
     setFaceKind(codeKind); setCodeKind(null);
   });
   const doPunch = (k: PunchKind, f: FacePunchResult) => start(async () => {
+    setPriorReview(null);
     const r = await call(() => terminalPunchAction(sel!.id, pin, k, f));
     const name = sel!.name;
     close();
@@ -70,6 +77,15 @@ export function TerminalBoard({ storeName, rows, managers, photosEnabled = false
     router.refresh();
   });
 
+  const reviewBeforePunch=(k:PunchKind,f:FacePunchResult)=>start(async()=>{
+    const id=sel?.id;if(!id)return;
+    const r=await call(()=>terminalPriorPunchesAction(id),4000);
+    if(selectedId.current!==id)return;
+    if(!r.ok||r.count){
+      setPriorReview({kind:k,face:f,issues:r.ok?r.issues:[],count:r.ok?r.count:0,pending:r.ok?r.pending:0,unavailable:!r.ok});return;
+    }
+    doPunch(k,f);
+  });
   return (
     <main className="wrap" style={{ paddingTop: 16 }}>
       <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -98,7 +114,7 @@ export function TerminalBoard({ storeName, rows, managers, photosEnabled = false
         <div className="scrim" onClick={(e) => e.target === e.currentTarget && close()}>
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="tm">
             <h3 id="tm">{sel.name}さん</h3>
-            {punches === null ? (
+            {priorReview ? <PriorPunchReview issues={priorReview.issues} count={priorReview.count} pending={priorReview.pending} unavailable={priorReview.unavailable} onClose={close} onContinue={()=>doPunch(priorReview.kind,priorReview.face)}/> : punches === null ? (
               <p className="sub" style={{ textAlign: 'center' }}>読み込んでいます…</p>
             ) : codeKind ? (
               <>
@@ -108,7 +124,7 @@ export function TerminalBoard({ storeName, rows, managers, photosEnabled = false
             ) : faceKind ? (
               <>
                 {pending ? <p className="sub" style={{ textAlign: 'center' }}>記録しています…</p>
-                  : <FaceStep photosEnabled={photosEnabled} staffId={sel.id} onResult={(f) => doPunch(faceKind, f)} />}
+                  : <FaceStep photosEnabled={photosEnabled} staffId={sel.id} onResult={(f) => reviewBeforePunch(faceKind, f)} />}
               </>
             ) : (
               <>

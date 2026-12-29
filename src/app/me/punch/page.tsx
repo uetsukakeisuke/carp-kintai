@@ -1,3 +1,4 @@
+import { showingDetails } from '@/lib/initial-view';
 import { punchPhotosEnabled } from '@/lib/punch-photo-data';
 import { Suspense } from 'react';
 import { requireUser } from '@/lib/auth';
@@ -18,8 +19,9 @@ import { workAlert, isProvisionalOut, allowedActualPunches } from '@/lib/work-ru
 import { DailyLimitBanner } from './DailyLimitBanner';
 import Link from '@/components/IntentLink';
 
-export default async function PunchPage() {
-  const u = await requireUser();
+export default async function PunchPage({searchParams}:{searchParams:Promise<{detail?:string}>}) {
+  const [u,sp] = await Promise.all([requireUser(),searchParams]);
+  const detailed=showingDetails(sp.detail);
   // 打刻ボタンに必要な本人の実績とシフトだけを先に取得する。
   // 予定表・台帳・全員の勤務状況・希望提出案内は別々に読み込む。
   const day = await resolveWorkDay(u.id);
@@ -33,7 +35,7 @@ export default async function PunchPage() {
   const autoOuts = day.punches.filter(isProvisionalOut);
   const hmm = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;
   return (
-    <div className="narrow">
+    <div className="narrow punch-home">
       <DailyLimitBanner punches={day.punches.map(({ kind, minute, via, original_minute }) => ({ kind, minute, via, original_minute }))} plan={plan ? {start:plan.start_min,end:plan.end_min,parts:plan.parts}:null} date={day.date} minute={day.minute} serverNow={Date.now()} />
       {alert.kind === 'break' && (
         <div className="banner bad work-alert" role="alert">
@@ -46,24 +48,23 @@ export default async function PunchPage() {
           <span className="btn primary">修正を申請する</span>
         </Link>
       )}
-      <PushPrompt />
       <div className="punchcard">
-        <PunchPanel photosEnabled={punchPhotosEnabled()} allowed={allowedActualPunches(day.punches, day.date)} breaks={!autoB} reClockIn={lk === 'out'} serverNow={Date.now()} staffId={u.id} />
         <div className="pstate">
           <span className={`stt s-${s.state}`}>{STATE_LABEL[s.state]}</span>
           <span className="sub">{plan ? `${dayWord}のシフト ${planText}` : '今日のシフトはありません'}</span>
         </div>
+        <PunchPanel photosEnabled={punchPhotosEnabled()} allowed={allowedActualPunches(day.punches, day.date)} breaks={!autoB} reClockIn={lk === 'out'} serverNow={Date.now()} staffId={u.id} />
         {day.punches.length > 0 && (
           <div className="todaylog"><PunchLog punches={shownPunches(day.punches, day.date)} />{s.workMin > 0 && <span className="sub">実働 {Math.floor(s.workMin / 60)}時間{s.workMin % 60}分{autoB && s.breakMin ? `（休憩${s.breakMin}分を引いた時間）` : ''}</span>}</div>
         )}
       </div>
+      <PushPrompt />
       <Suspense fallback={null}><HopeBanner staffId={u.id} storeId={u.store_id} /></Suspense>
       <Suspense fallback={<p className="sub">予定表・入出荷情報を読み込み中…</p>}>
-        <DailySummary staffId={u.id} date={day.date} dayWord={dayWord} hasPlan={!!plan} planText={planText} />
+        <DailySummary staffId={u.id} date={day.date} dayWord={dayWord} hasPlan={!!plan} planText={planText} includeLedger={detailed} />
       </Suspense>
-      <Suspense fallback={<p className="sub">勤務状況を読み込み中…</p>}>
-        <WorkingBoard staffId={u.id} />
-      </Suspense>
+      <div className="attendance-quick"><Link className="btn ghost" href={detailed?"/me/punch":"/me/punch?detail=1"}>{detailed?"打刻中心の表示に戻す":"全員の勤務状況・入出荷情報を表示"}</Link></div>
+      {detailed && <Suspense fallback={<p className="sub">勤務状況を読み込み中…</p>}><WorkingBoard staffId={u.id} /></Suspense>}
       <p className="sub" style={{ marginTop: 12 }}>押し間違いや押し忘れは「カレンダー」からその日を選んで、修正を申請してください。</p>
     </div>
   );
@@ -79,8 +80,8 @@ async function HopeBanner({ staffId, storeId }: { staffId: number; storeId: numb
   ) : null;
 }
 
-async function DailySummary({ staffId, date, dayWord, hasPlan, planText }: { staffId: number; date: string; dayWord: string; hasPlan: boolean; planText: string }) {
-  const [tasks, ledger] = await Promise.all([tasksForStaff(staffId, date), hasPlan ? ledgerBrief() : Promise.resolve(null)]);
+async function DailySummary({ staffId, date, dayWord, hasPlan, planText, includeLedger }: { staffId: number; date: string; dayWord: string; hasPlan: boolean; planText: string; includeLedger:boolean }) {
+  const [tasks, ledger] = await Promise.all([tasksForStaff(staffId, date), hasPlan && includeLedger ? ledgerBrief() : Promise.resolve(null)]);
   const brief = hasPlan && ledger ? ledger.byDate.get(date) ?? null : null;
   const showLedger = !!(hasPlan && ledger && (brief || tasks.length > 0));
   if (!tasks.length && !showLedger) return null;

@@ -8,6 +8,7 @@ import {
 import { sql, audit } from '@/lib/db';
 import { recordPunch, resolveWorkDay, InvalidBreakRequest, punchesBetween, publishedShifts, decideCorrections, requestCorrections, upsertShift, addEmptyShifts, publishMonth, minWages, replaceDayPunches, addAttendanceBulk, listStores, hopePartsReady, LOCK } from '@/lib/data';
 import { pairedBreaks, validateBreakPairs } from '@/lib/break-duration';
+import { unresolvedPriorPunches } from '@/lib/prior-punch-data';
 import { shiftDeviation, deviationText } from '@/lib/shift-deviation';
 import { reqLabels } from '@/components/PunchLog';
 import { minWageAt, wageAt, canPunch, autoBreakDay, type PunchKind } from '@/lib/calc';
@@ -91,6 +92,13 @@ async function workDeviationNote(staffId:number,date:string,minute:number) {
     return note;
   } catch { return '。打刻は保存済みです。シフトとの照合は確認待ちです'; }
 }
+async function priorPunchNote(staffId:number,date:string){
+  try{
+    const issues=await unresolvedPriorPunches(staffId,date);
+    const n=issues.filter(x=>!x.pending).length;
+    return n?`。過去の未解決打刻が${n}日分あります。勤怠カレンダーから修正申請してください`:'';
+  }catch{return '。過去の打刻は確認できませんでした。今回の打刻は保存済みです';}
+}
 export async function punchAction(kind: PunchKind, code: string, face?: FaceIn): Promise<Result> {
   const u = await requireUser();
   if (!KINDS.includes(kind)) return { ok: false, error: '打刻の種類が正しくありません' };
@@ -98,7 +106,7 @@ export async function punchAction(kind: PunchKind, code: string, face?: FaceIn):
   const f = faceOf(face);
   const r = await recordPunch(u.id, kind, 'mobile', f, face?.photo);
   revalidatePath('/me');
-  return r.ok ? { ok: true, message: punchMessage(kind, r.minute) + faceNote(f) + (r.photoSaved===true ? '（確認写真を保存しました）' : r.photoSaved===false ? '（打刻は記録済み・写真は保存できませんでした）' : '') + (r.replacedProvisional ? '。8時間の勤務上限で仮退勤処理されていました。今回の実際の退勤を記録しました' : '') + await workDeviationNote(u.id,r.date,r.minute) } : r;
+  return r.ok ? { ok: true, message: punchMessage(kind, r.minute) + faceNote(f) + (r.photoSaved===true ? '（確認写真を保存しました）' : r.photoSaved===false ? '（打刻は記録済み・写真は保存できませんでした）' : '') + (r.replacedProvisional ? '。8時間の勤務上限で仮退勤処理されていました。今回の実際の退勤を記録しました' : '') + (await Promise.all([workDeviationNote(u.id,r.date,r.minute),priorPunchNote(u.id,r.date)])).join('') } : r;
 }
 
 /** 店舗端末：その人の今日の状態を返す（打刻コードは、退勤以外を押したときに確かめる） */
@@ -118,7 +126,7 @@ export async function terminalPunchAction(staffId: number, code: string, kind: P
   const [s] = await sql<{ id: number }[]>`select id from staff where id = ${Number(staffId)} and active`;
   if (!s) return { ok: false, error: 'このスタッフは利用できません' };
   const r = await recordPunch(Number(staffId), kind, 'terminal', f, face?.photo);
-  return r.ok ? { ok: true, message: punchMessage(kind, r.minute) + faceNote(f) + (r.photoSaved===true ? '（確認写真を保存しました）' : r.photoSaved===false ? '（打刻は記録済み・写真は保存できませんでした）' : '') + (r.replacedProvisional ? '。8時間の勤務上限で仮退勤処理されていました。今回の実際の退勤を記録しました' : '') + await workDeviationNote(Number(staffId),r.date,r.minute) } : r;
+  return r.ok ? { ok: true, message: punchMessage(kind, r.minute) + faceNote(f) + (r.photoSaved===true ? '（確認写真を保存しました）' : r.photoSaved===false ? '（打刻は記録済み・写真は保存できませんでした）' : '') + (r.replacedProvisional ? '。8時間の勤務上限で仮退勤処理されていました。今回の実際の退勤を記録しました' : '') + (await Promise.all([workDeviationNote(Number(staffId),r.date,r.minute),priorPunchNote(Number(staffId),r.date)])).join('') } : r;
 }
 
 /** 打刻の修正を申請する。出勤・休憩開始・休憩終了・退勤を1回でまとめて申請できる */
