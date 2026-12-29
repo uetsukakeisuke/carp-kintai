@@ -6,10 +6,11 @@ import {
   hashPin, INITIAL_PIN, isManager, punchCodeOk, currentUser, requireAdmin,
 } from '@/lib/auth';
 import { sql, audit } from '@/lib/db';
-import { recordPunch, resolveWorkDay, punchesBetween, publishedShifts, decideCorrections, requestCorrections, upsertShift, addEmptyShifts, publishMonth, minWages, replaceDayPunches, addAttendanceBulk, listStores, hopePartsReady, LOCK } from '@/lib/data';
+import { recordPunch, resolveWorkDay, InvalidBreakRequest, punchesBetween, publishedShifts, decideCorrections, requestCorrections, upsertShift, addEmptyShifts, publishMonth, minWages, replaceDayPunches, addAttendanceBulk, listStores, hopePartsReady, LOCK } from '@/lib/data';
+import { pairedBreaks, validateBreakPairs } from '@/lib/break-duration';
 import { shiftDeviation, deviationText } from '@/lib/shift-deviation';
 import { reqLabels } from '@/components/PunchLog';
-import { minWageAt, wageAt, canPunch, type PunchKind } from '@/lib/calc';
+import { minWageAt, wageAt, canPunch, autoBreakDay, type PunchKind } from '@/lib/calc';
 import { cleanParts, type Part } from '@/lib/shift-parts';
 import { validateBulkShift } from '@/lib/shift-bulk';
 import { validateAttendanceBulk, type AttendanceTarget, type AttendanceInput } from '@/lib/attendance-bulk';
@@ -127,13 +128,15 @@ export async function requestCorrectionAction(date: string, rawItems: { kind: Pu
   const items = rawItems.map((x) => ({ kind: x?.kind, minute: Number(x?.minute) }));
   // minute が -1 の打刻は「取り消す」（押し間違えた休憩開始など）
   if (!items.length) return { ok: false, error: '直す打刻を1つ以上選んでください' };
-  if (items.length > KINDS.length || items.some((x) => !KINDS.includes(x.kind) || !(isMin(x.minute) || x.minute === -1))) return { ok: false, error: '入力内容を確認してください' };
-  if (new Set(items.map((x) => x.kind)).size !== items.length) return { ok: false, error: '同じ打刻が2つ含まれています' };
+  if (items.length > (autoBreakDay(date) ? 20 : KINDS.length) || items.some((x) => !KINDS.includes(x.kind) || !(isMin(x.minute) || x.minute === -1))) return { ok: false, error: '入力内容を確認してください' };
+  const uniqueKinds=autoBreakDay(date)?items.filter(x=>x.kind==='in'||x.kind==='out'):items;
+  if (new Set(uniqueKinds.map((x) => x.kind)).size !== uniqueKinds.length) return { ok: false, error: '同じ打刻が2つ含まれています' };
   // 順番（出勤 → 休憩開始 → 休憩終了 → 退勤）がおかしくても申請は受け付ける。店長が見て承認・却下する
   const ord = [...items].sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
   if (!String(reason).trim()) return { ok: false, error: '理由を入力してください' };
   if (date > jstParts().date) return { ok: false, error: '未来の日付は申請できません' };
-  await requestCorrections(u.id, date, ord, String(reason).trim().slice(0, 200));
+  try { await requestCorrections(u.id, date, ord, String(reason).trim().slice(0, 200)); }
+  catch(e) { if(e instanceof InvalidBreakRequest)return {ok:false,error:e.message}; throw e; }
   notifyLater({
     kind: 'correction_request', title: '打刻の修正申請が届きました',
     body: `${u.name}さん ${dateLabel(date)}（${reqLabels(ord, date).map(([a, b]) => `${a} ${b}`).join('・')}）`, url: '/manage/attendance', to: { managers: true },
@@ -365,7 +368,9 @@ export async function decideCorrectionAction(ids: number | number[], approve: bo
   const list = (Array.isArray(ids) ? ids : [ids]).map(Number).filter((x) => Number.isInteger(x) && x > 0).slice(0, 20);
   if (!list.length) return { ok: false, error: '申請が見つかりません' };
   const reqs = await sql<{ staff_id: number; work_date: string }[]>`select staff_id, work_date from correction_requests where id = any(${list}::bigint[]) and status = 'pending'`;
-  const n = await decideCorrections(u.id, list, Boolean(approve));
+  let n:number;
+  try{n=await decideCorrections(u.id,list,Boolean(approve));}
+  catch(e){if(e instanceof InvalidBreakRequest)return {ok:false,error:e.message};throw e;}
   revalidatePath('/manage/attendance');
   if (!n) return { ok: true, message: 'この申請は、ほかの人がすでに処理しています' };
   for (const k of [...new Set(reqs.map((r) => `${r.staff_id}|${r.work_date}`))]) {
@@ -573,6 +578,8 @@ export async function editPunchesAction(staffId: number, date: string, items: { 
     const zero = sorted[i - 1].kind === 'break_start' && sorted[i].kind === 'break_end';
     if (sorted[i].minute === sorted[i - 1].minute && !zero) return { ok: false, error: '同じ時刻の打刻が2つあります' };
   }
+  if(autoBreakDay(date)&&pairedBreaks(sorted).length&&!validateBreakPairs(sorted,pairedBreaks(sorted)))
+    return {ok:false,error:'休憩は確定済みの実際の出退勤の区間内に入力してください。'};
   const seq: { kind: PunchKind; minute: number }[] = [];
   for (const it of sorted) {
     if (!canPunch(seq, it.kind)) return { ok: false, error: `打刻の順番が正しくありません（${PUNCH_LABEL[it.kind]} ${Math.floor(it.minute / 60)}:${String(it.minute % 60).padStart(2, '0')}）。出勤 →（休憩開始 → 休憩終了）→ 退勤 の順にしてください` };

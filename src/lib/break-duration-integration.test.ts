@@ -1,0 +1,50 @@
+import {beforeAll,afterAll,it,expect,vi} from 'vitest';
+import {PGlite} from '@electric-sql/pglite';
+const mock=vi.hoisted(()=>({db:null as any}));
+vi.mock('server-only',()=>({}));
+vi.mock('./db',()=>{const q:any=async(parts:TemplateStringsArray,...args:unknown[])=>{const text=parts.reduce((s,p,i)=>s+(i?'$'+i:'')+p,'');if(text.includes('pg_advisory_xact_lock'))return [];return (await mock.db.query(text,args)).rows.map((row:Record<string,unknown>)=>Object.fromEntries(Object.entries(row).map(([key,value])=>[key,key==='work_date'&&value instanceof Date?value.toISOString().slice(0,10):value])));};
+q.begin=async(f:any)=>{await mock.db.exec('begin');try{const r=await f(q);await mock.db.exec('commit');return r;}catch(e){await mock.db.exec('rollback');throw e;}};
+return {sql:q,audit:vi.fn()};});
+import {requestCorrections,decideCorrections,punchesBetween,InvalidBreakRequest} from './data';
+import {allocateBreakDuration} from './break-duration';
+import {summarizeDay} from './calc';
+const db=new PGlite(), D='2026-12-29';
+beforeAll(async()=>{
+ mock.db=db;
+ await db.exec(`create table staff(id int primary key,store_id int); insert into staff values(1,1),(2,1);
+ create table punches(id bigserial primary key, staff_id int, store_id int, work_date date, kind text, minute int, via text, face text, face_distance numeric, original_minute int, correction_reason text,voided bool default false);
+ create table correction_requests(id bigserial primary key,staff_id int,work_date date,kind text,minute int,reason text,status text default 'pending',decided_by int,decided_at timestamptz);
+ insert into punches(staff_id,store_id,work_date,kind,minute,via) values (1,1,'2026-12-29','in',540,'mobile'),(1,1,'2026-12-29','out',720,'mobile'),(1,1,'2026-12-29','in',840,'mobile'),(1,1,'2026-12-29','out',1140,'mobile');`);
+},30000);
+afterAll(async()=>{await db.close();});
+const ids=async()=> (await db.query<{id:number}>("select id from correction_requests where staff_id=1 and status='pending' order by id")).rows.map(x=>Number(x.id));
+it('分割勤務の240分申請を一括承認、実際の出退勤は原本のまま',async()=>{
+ const orig=await punchesBetween(D,D,1);
+ const b=allocateBreakDuration(orig,240)!;
+ await requestCorrections(1,D,b,'SYNTHETIC');
+ expect((await ids()).length).toBe(4);
+ await expect(decideCorrections(2,[(await ids())[0]],true)).rejects.toBeInstanceOf(InvalidBreakRequest);
+ expect((await ids()).length).toBe(4);
+ expect(await decideCorrections(2,await ids(),true)).toBe(4);
+ const ps=await punchesBetween(D,D,1);
+ expect(ps.filter(x=>x.kind==='in'||x.kind==='out')).toEqual(orig);
+ expect(summarizeDay(ps,{date:D,isPast:true})).toMatchObject({workMin:240,breakMin:240});
+});
+it('改めて181分へ変更できる。シフト外空白を跨ぐ不正申請は登録しない',async()=>{
+ const ps=await punchesBetween(D,D,1);
+ await requestCorrections(1,D,allocateBreakDuration(ps,181)!,'SYNTHETIC changes');
+ await expect(requestCorrections(1,D,[{kind:'break_start',minute:650},{kind:'break_end',minute:900}],'INVALID')).rejects.toBeInstanceOf(InvalidBreakRequest);
+ await decideCorrections(2,await ids(),true);
+ const next=await punchesBetween(D,D,1);
+ expect(summarizeDay(next,{date:D,isPast:true})).toMatchObject({workMin:299,breakMin:181});
+ const rows=(await db.query<{n:number}>("select count(*)::int as n from punches where staff_id=1 and kind in ('in','out') and not voided")).rows;
+ expect(rows[0].n).toBe(4);
+});
+it('申請後に退勤時刻が変わると承認時に再検証し、不正な控除を登録しない',async()=>{
+ const ps=await punchesBetween(D,D,1);
+ await requestCorrections(1,D,allocateBreakDuration(ps,300)!,'SYNTHETIC');
+ await db.exec("update punches set minute=960 where staff_id=1 and kind='out' and minute=1140");
+ const before=await punchesBetween(D,D,1);
+ await expect(decideCorrections(2,await ids(),true)).rejects.toBeInstanceOf(InvalidBreakRequest);
+ expect(await punchesBetween(D,D,1)).toEqual(before);
+});

@@ -2,15 +2,15 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { editPunchesAction } from '@/app/actions';
-import { summarizeDay, NEXT, autoBreakDay, shownPunches, enteredBreak, placeBreak, type PunchKind } from '@/lib/calc';
+import { summarizeDay, NEXT, autoBreakDay, shownPunches, enteredBreak, type Punch, type PunchKind } from '@/lib/calc';
 import { isProvisionalOut } from '@/lib/work-rules';
+import { actualBreakMax, allocateBreakDuration, pairedBreaks, validateBreakPairs } from '@/lib/break-duration';
 import { reqLabels } from '@/components/PunchLog';
 import { useToast } from '@/components/Toast';
 import { call } from '@/lib/call';
 
 const LABEL: Record<PunchKind, string> = { in: '出勤', break_start: '休憩開始', break_end: '休憩終了', out: '退勤' };
 const ALL: PunchKind[] = ['in', 'break_start', 'break_end', 'out'];
-const BREAKS = Array.from({ length: 37 }, (_, i) => i * 5); // 0〜180分
 const HOURS = Array.from({ length: 30 }, (_, i) => i); // 0〜29時（24時以降は翌日）
 const MINS = Array.from({ length: 60 }, (_, i) => i);
 const hm = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;
@@ -27,7 +27,7 @@ function Editor({ staffId, name, date, dateText, punches, plan, requests = [], o
   const KINDS = autoB ? (['in', 'out'] as PunchKind[]) : ALL;
   const was = autoB ? enteredBreak(punches) : null;
   const [brk, setBrk] = useState<number | null>(was);
-  const [brkAt, setBrkAt] = useState<[number, number] | null>(null); // 申請の時刻をそのまま使うとき（申請が「承認」になるように）
+  const [brkAt, setBrkAt] = useState<Punch[] | null>(()=>autoB&&was!==null?pairedBreaks(punches):null); // 申請の時刻をそのまま使うとき（申請が「承認」になるように）
   const [rows, setRows] = useState<Row[]>(() => shownPunches(punches, date).map((p, i) => ({ key: i, id: p.id, kind: p.kind, minute: p.minute })));
   const [reason, setReason] = useState('');
   const provisional = punches.some(isProvisionalOut);
@@ -38,21 +38,26 @@ function Editor({ staffId, name, date, dateText, punches, plan, requests = [], o
   // 順番のチェック（出勤 →（休憩開始 → 休憩終了）→ 退勤）
   let bad = '';
   { let last: PunchKind | 'none' = 'none'; for (const r of sorted) { if (!NEXT[last].includes(r.kind)) { bad = `${LABEL[r.kind]} ${hm(r.minute)} の順番が正しくありません`; break; } last = r.kind; } }
-  // 保存する打刻：休憩を入れたときは、最初の勤務のまん中に休憩の組を足す
-  const firstIn = sorted.find((r) => r.kind === 'in'), firstOut = sorted.find((r) => r.kind === 'out');
+  const maxBreak = actualBreakMax(sorted);
   let all: { id?: number; kind: PunchKind; minute: number }[] = sorted;
   if (autoB && brk !== null && !bad) {
-    const fits = brkAt && firstIn && firstOut && brkAt[0] > firstIn.minute && brkAt[1] < firstOut.minute ? brkAt : null;
-    const pos = fits ?? (firstIn && firstOut ? placeBreak(firstIn.minute, firstOut.minute, brk) : null);
-    if (!pos) bad = firstIn && firstOut ? '休憩が勤務の長さを超えています' : '休憩を入れるには、出勤と退勤の両方が必要です';
+    const fits = brkAt && validateBreakPairs(sorted,brkAt) ? brkAt : null;
+    const pos = brkAt ? fits : allocateBreakDuration(sorted,brk);
+    if (!pos) bad = brkAt&&!fits ? '出退勤の変更に合わせて実際の休憩分数を入力し直してください' : maxBreak===null ? '休憩を入れるには、出勤と退勤の両方が必要です' : '実際の出退勤区間に収まる整数の休憩分数を入力してください';
     else {
-      const i = sorted.indexOf(firstIn!);
-      all = [...sorted.slice(0, i + 1), { kind: 'break_start', minute: pos[0] }, { kind: 'break_end', minute: pos[1] }, ...sorted.slice(i + 1)];
+      // 元の同じ打刻はIDを引き継ぐ。実績の出退勤は一切変更しない。
+      const old = pairedBreaks(punches) as (Punch & {id?:number})[];
+      const placed = pos.map(p=>({...p,id:old.find(x=>x.kind===p.kind&&x.minute===p.minute)?.id}));
+      all=[...sorted,...placed].sort((a,b)=>a.minute-b.minute);
     }
   }
   const sum = summarizeDay(all, { isPast: true, date });
-  const bs = requests.find((q) => q.kind === 'break_start'), be = requests.find((q) => q.kind === 'break_end');
-  const useBreak = () => { if (!bs || !be) return; if (bs.minute === -1) { setBrk(null); setBrkAt(null); } else { setBrk(be.minute - bs.minute); setBrkAt([bs.minute, be.minute]); } };
+  const breakRequests=pairedBreaks(requests), bs=breakRequests.find(q=>q.kind==='break_start'),be=breakRequests.find(q=>q.kind==='break_end');
+  const useBreak = () => {
+    if(!bs||!be)return;
+    if(breakRequests.every(q=>q.minute===-1)){setBrk(null);setBrkAt(null);return;}
+    setBrk(enteredBreak(breakRequests)??0);setBrkAt(breakRequests);
+  };
   const reqs = autoB ? requests.filter((q) => q.kind === 'in' || q.kind === 'out') : requests;
   const upd = (key: number, v: Partial<Row>) => setRows((x) => x.map((r) => (r.key === key ? { ...r, ...v } : r)));
   const add = () => {
@@ -94,7 +99,7 @@ function Editor({ staffId, name, date, dateText, punches, plan, requests = [], o
             ))}
             {autoB && bs && be && (
               <div className="pe-req-row">
-                <span><b>休憩</b> を <span className="num">{reqLabels([bs, be], date)[0][1]}</span> に<span className="sub">　{bs.reason}</span></span>
+                <span><b>休憩</b> を <span className="num">{reqLabels(breakRequests, date)[0][1]}</span> に<span className="sub">　{bs.reason}</span></span>
                 <button type="button" className="btn sm" onClick={useBreak}>この休憩を入れる</button>
               </div>
             )}
@@ -121,10 +126,9 @@ function Editor({ staffId, name, date, dateText, punches, plan, requests = [], o
         </div>
         {autoB && sorted.length > 0 && (
           <label className="row" style={{ gap: 8, marginTop: 8 }}><b>休憩</b>
-            <select className="sel" aria-label="休憩" value={brk === null ? 'auto' : String(brk)} onChange={(e) => { setBrkAt(null); setBrk(e.target.value === 'auto' ? null : Number(e.target.value)); }}>
-              <option value="auto">自動（6時間超で45分・8時間超で60分）</option>
-              {[...new Set([...BREAKS, ...(brk === null ? [] : [brk])])].sort((a, b) => a - b).map((b) => <option key={b} value={b}>{b ? `${b}分` : '休憩なし'}</option>)}
-            </select>
+            <input className="in num" type="number" inputMode="numeric" aria-label="実際の休憩（分）" min={0} max={maxBreak??undefined} step={1} value={brk===null||Number.isNaN(brk)?'':brk} placeholder="自動" onChange={e=>{setBrkAt(null);setBrk(e.target.value===''?NaN:Number(e.target.value))}}/> 分
+            <button className="btn sm" type="button" onClick={()=>{setBrkAt(null);setBrk(null)}}>自動に戻す</button>
+            <span className="sub">1分単位・{maxBreak===null?'出退勤の確定が必要':`最大 ${maxBreak}分`}。中抜けの時間は含めないでください。</span>
           </label>
         )}
         <div className="row" style={{ gap: 8, margin: '8px 0' }}>

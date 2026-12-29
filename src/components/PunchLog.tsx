@@ -1,5 +1,5 @@
-import { autoBreakDay, type PunchKind } from '@/lib/calc';
-import { hm } from '@/lib/time';
+import { autoBreakDay, enteredBreak, type PunchKind } from '../lib/calc';
+import { hm } from '../lib/time';
 
 /** 修正申請で「この打刻を取り消す（なかったことにする）」を表す時刻 */
 export const DEL_MIN = -1;
@@ -12,7 +12,7 @@ export function reqLabels(items: { kind: PunchKind; minute: number }[], date: st
   const out = items.filter((q) => q.kind === 'in' || q.kind === 'out').map(one);
   const a = items.find((q) => q.kind === 'break_start'), b = items.find((q) => q.kind === 'break_end');
   if (!a !== !b) out.push(one((a ?? b)!)); // 切り替え前に出された、片方だけの申請
-  if (a && b) out.push(['休憩', a.minute === DEL_MIN ? '自動に戻す' : b.minute === a.minute ? 'なし' : `${b.minute - a.minute}分`]);
+  if (a && b) { const total = enteredBreak(items)??0; out.push(['休憩', a.minute === DEL_MIN ? '自動に戻す' : total===0 ? 'なし' : `${total}分`]); }
   return out;
 }
 export const STATE_LABEL: Record<string, string> = { none: '—', before: '出勤前', working: '勤務中', break: '休憩中', done: '退勤済み', missing: '退勤の打刻なし', absent: '未出勤' };

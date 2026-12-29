@@ -3,6 +3,7 @@ import { storePunchPhoto } from './punch-photo-data';
 import type postgres from 'postgres';
 import { sql, audit } from './db';
 import { autoBreakDay, decideWorkDay, summarizeDay, type Punch, type PunchKind, type WageRate } from './calc';
+import { pairedBreaks, requestedWork, validBreakRequest, validateBreakPairs } from './break-duration';
 import { allowedActualPunches, isProvisionalOut } from './work-rules';
 import { addDays, DAY_BOUNDARY_MIN, jstParts, ymd, daysInMonth } from './time';
 import { cleanParts, type Part } from './shift-parts';
@@ -102,6 +103,18 @@ export async function recordPunch(staffId: number, kind: PunchKind, via: 'mobile
 }
 
 // ---------------- 打刻修正の申請 ----------------
+export class InvalidBreakRequest extends Error {}
+const BREAK_INVALID = '実際の出退勤の区間内で休憩時間を確認し直してください。中抜けは二重に差し引けません。';
+function assertValidBreakChange(date:string,punches:Punch[],items:Punch[]) {
+  if(!autoBreakDay(date))return;
+  if(!validBreakRequest(punches,items))throw new InvalidBreakRequest(BREAK_INVALID);
+  // 出退勤を短くした結果、すでにある休憩が勤務区間の外に出ないようにする。
+  if(!pairedBreaks(items).length && items.some(p=>p.kind==='in'||p.kind==='out')){
+    const old=pairedBreaks(punches);
+    if(old.length&&!validateBreakPairs(requestedWork(punches,items),old))
+      throw new InvalidBreakRequest('出退勤の変更で以前の休憩が区間外になります。実際の休憩も一緒に確認してください。');
+  }
+}
 export interface CorrectionRow { id: number; staff_id: number; staff_name: string; work_date: string; kind: PunchKind; minute: number; reason: string; status: 'pending' | 'approved' | 'rejected'; created_at: Date }
 
 export async function listCorrections(opts: { status?: string; staffId?: number } = {}): Promise<CorrectionRow[]> {
@@ -119,6 +132,8 @@ export async function listCorrections(opts: { status?: string; staffId?: number 
 export async function requestCorrections(staffId: number, date: string, items: { kind: PunchKind; minute: number }[], reason: string): Promise<void> {
   await sql.begin(async (tx) => {
     await tx`select pg_advisory_xact_lock(${LOCK.punch}, ${staffId})`;
+    const ps=await punchesBetween(date,date,staffId,tx as unknown as postgres.Sql);
+    assertValidBreakChange(date,ps,items);
     await tx`delete from correction_requests where staff_id = ${staffId} and work_date = ${date} and status = 'pending' and kind = any(${items.map((x) => x.kind)}::text[])`;
     await tx`insert into correction_requests (staff_id, work_date, kind, minute, reason)
       select ${staffId}, ${date}, u.kind, u.minute, ${reason} from unnest(${items.map((x) => x.kind)}::text[], ${items.map((x) => x.minute)}::int[]) as u(kind, minute)`;
@@ -131,8 +146,44 @@ export async function decideCorrections(actorId: number, ids: number[], approve:
     const cs = await tx<CorrectionRow[]>`select * from correction_requests where id = any(${ids}::bigint[]) and status = 'pending' order by id for update`;
     if (!cs.length) return [] as number[];
     for (const sid of [...new Set(cs.map((c) => c.staff_id))].sort((a, b) => a - b)) await tx`select pg_advisory_xact_lock(${LOCK.punch}, ${sid})`;
+    const bundled=new Set<string>();
+    if(approve) {
+      const groups = new Map<string,CorrectionRow[]>();
+      for(const c of cs) {
+        const k=`${c.staff_id}|${c.work_date}`;
+        (groups.get(k)??groups.set(k,[]).get(k)!).push(c);
+      }
+      for(const [key,items] of groups) {
+        const {staff_id,work_date}=items[0];
+        if(!autoBreakDay(work_date))continue;
+        const ps=await punchesBetween(work_date,work_date,staff_id,tx as unknown as postgres.Sql);
+        const bs=pairedBreaks(items);
+        if(bs.length){
+          const pending=await tx<{id:number}[]>`select id from correction_requests where staff_id=${staff_id} and work_date=${work_date} and kind in ('break_start','break_end') and status='pending'`;
+          const selected=new Set(items.map(c=>Number(c.id)));
+          if(pending.some(p=>!selected.has(Number(p.id))))throw new InvalidBreakRequest('休憩の開始・終了をまとめて選んで承認してください。');
+        }
+        assertValidBreakChange(work_date,ps,items);
+        if(!bs.length)continue;
+        bundled.add(key);
+        const old=ps.filter(p=>p.kind==='break_start'||p.kind==='break_end');
+        const reset=bs.every(p=>p.minute===-1);
+        const next=reset?[]:bs;
+        const remain=[...old];
+        const reason=items.find(c=>c.kind==='break_start'||c.kind==='break_end')!.reason;
+        const [st]=await tx<{store_id:number|null}[]>`select store_id from staff where id=${staff_id}`;
+        for(const p of next){
+          const i=remain.findIndex(q=>q.kind===p.kind&&q.minute===p.minute);
+          if(i>=0){remain.splice(i,1);continue;}
+          await tx`insert into punches(staff_id,store_id,work_date,kind,minute,via,correction_reason)
+            values(${staff_id},${st?.store_id??null},${work_date},${p.kind},${p.minute},'correction',${reason})`;
+        }
+        for(const p of remain)await tx`update punches set voided=true,correction_reason=${reason} where id=${p.id}`;
+      }
+    }
     for (const c of cs) {
       if (!approve) continue;
+      if ((c.kind==='break_start'||c.kind==='break_end')&&bundled.has(`${c.staff_id}|${c.work_date}`))continue;
       // 同じ種類の打刻がその日にあれば最初の1件を直す（修正前の時刻は残す）。なければ追加する。
       // minute が -1 は「取り消し」：その種類の打刻を無効にする（消さずに残す）
       if (c.minute === -1) {
