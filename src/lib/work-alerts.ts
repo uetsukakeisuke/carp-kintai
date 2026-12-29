@@ -4,7 +4,7 @@ import { sql, audit } from './db';
 import { LOCK, punchesBetween, resolveWorkDay } from './data';
 import { autoBreakDay, decideWorkDay } from './calc';
 import { addDays, jstParts, dateLabel, hm } from './time';
-import { workAlert, AUTO_OUT_REASON, AUTO_OUT_REASON_B } from './work-rules';
+import { workAlert, dailyLimit, AUTO_OUT_REASON, AUTO_OUT_REASON_B } from './work-rules';
 import { sendNow, notifyReady } from './notify';
 
 // 連続勤務の見回り：休憩なしで6時間を超えた人に「休憩を取ってください」、8時間に達した人は自動で退勤にする。
@@ -27,12 +27,21 @@ export async function checkWorkAlerts(force = false): Promise<{ breakAlerts: num
     const pp = mine.filter((p) => p.work_date === prev), tp = mine.filter((p) => p.work_date === t.date);
     const d = decideWorkDay(t, prev, pp.length ? pp[pp.length - 1].kind : 'none');
     const day = d.date === prev ? pp : tp;
+    const limit = dailyLimit(day, d.minute, d.date);
+    if (ready && limit.kind !== 'none') {
+      const stop = limit.kind === 'stop';
+      const title = stop ? '勤務8時間：作業終了・退勤を確認' : limit.kind === 'warning' ? '勤務6時間：休憩と退勤予定を確認' : '勤務4時間：勤務時間を確認';
+      const detail = limit.estimated ? '（休憩未確認のため、実際より長い場合があります）' : '';
+      const body = `1日の累計勤務${Math.floor(limit.workMin / 60)}時間${limit.workMin % 60}分${detail}。${stop ? '作業を終了し実際の退勤時刻を打刻してください。8時間を超えた勤務も正しく記録してください。' : limit.kind === 'warning' ? '休憩を取ったか、退勤予定を確認してください。' : '勤務時間と休憩予定を確認してください。'}`;
+      await sendNow({ kind: 'work_limit', key: `work-limit:${s.id}:${d.date}:${limit.kind}`, title, body, url: '/me/punch', to: { staffIds: [s.id] } });
+      await sendNow({ kind: 'work_limit', key: `work-limit-mgr:${s.id}:${d.date}:${limit.kind}`, title, body: `${s.name}さん：${body}`, url: `/manage/attendance?d=${d.date}`, to: { managers: true } });
+    }
     const a = workAlert(day, d.minute, d.date);
     if (a.kind === 'break' && ready) {
       const start = a.since;
       const r = await sendNow({
         kind: 'break_alert', key: `break:${s.id}:${d.date}:${start}`,
-        title: '休憩を取ってください', body: `${autoBreakDay(d.date) ? `出勤から${Math.floor(a.min / 60)}時間${a.min % 60 ? `${a.min % 60}分` : ''}たちました。まだなら45分以上休んでください` : `休憩なしで${Math.floor(a.min / 60)}時間${a.min % 60 ? `${a.min % 60}分` : ''}働いています`}。${hm(a.outAt)}になると自動で退勤になります`,
+        title: '休憩を取ってください', body: `${autoBreakDay(d.date) ? `出勤から${Math.floor(a.min / 60)}時間${a.min % 60 ? `${a.min % 60}分` : ''}たちました。まだなら45分以上休んでください` : `休憩なしで${Math.floor(a.min / 60)}時間${a.min % 60 ? `${a.min % 60}分` : ''}働いています`}。${hm(a.outAt)}になると仮の退勤記録が入ります。実際の退勤時刻を打刻してください`,
         url: '/me/punch', to: { staffIds: [s.id] }, data: { date: d.date, since: hm(start), autoOutAt: hm(a.outAt) },
       });
       if (!r.skipped) breakAlerts++;
@@ -45,12 +54,12 @@ export async function checkWorkAlerts(force = false): Promise<{ breakAlerts: num
       if (ready) {
         await sendNow({
           kind: 'auto_out', key: `auto_out:${s.id}:${d.date}:${a.at}`,
-          title: '自動で退勤にしました', body: `${dateLabel(d.date)} ${why}に達したため、${hm(a.at)}で退勤にしました。まだ働いていた場合は「カレンダー」から退勤時刻の修正を申請してください`,
+          title: '8時間で自動退勤処理しました（仮退勤）', body: `${dateLabel(d.date)} ${why}に達したため、${hm(a.at)}に仮の退勤を登録しました。実際の退勤時刻と休憩を「カレンダー」から確認・修正申請してください。8時間を超えていても実際の時間を申請してください`,
           url: `/me/calendar?ym=${d.date.slice(0, 7)}&d=${d.date}`, to: { staffIds: [s.id] }, data: { date: d.date, at: hm(a.at) },
         });
         await sendNow({
           kind: 'auto_out', key: `auto_out_mgr:${s.id}:${d.date}:${a.at}`,
-          title: '自動で退勤にしました（8時間）', body: `${s.name}さん ${dateLabel(d.date)} ${hm(a.at)}（${why}）。本人に修正の申請を案内しています`,
+          title: '仮の退勤記録を入れました（8時間）', body: `${s.name}さん ${dateLabel(d.date)} ${hm(a.at)}（${why}）。実際の退勤・休憩時間を本人に確認し、給与確定前に修正してください`,
           url: '/manage/attendance', to: { managers: true }, data: { staffId: s.id, date: d.date, at: hm(a.at) },
         });
       }

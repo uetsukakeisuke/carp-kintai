@@ -1,3 +1,4 @@
+import { availablePhotoIds } from '@/lib/punch-photo-data';
 import { requireManager } from '@/lib/auth';
 import Link from '@/components/IntentLink';
 import { listStores, listStaff, punchesBetween, publishedShifts, listCorrections, ratesFor, whoIsWorking } from '@/lib/data';
@@ -15,10 +16,11 @@ import { MonthlyBudgetOverview } from './MonthlyBudgetOverview';
 import { Findings } from './Findings';
 import { anomaliesFromReads } from '@/lib/anomaly-data';
 import { groupByKey, firstByKey, staffDateKey } from '@/lib/attendance-index';
+import { dailyLimit, isProvisionalOut } from '@/lib/work-rules';
 import { OVER8_FROM } from '@/lib/anomaly';
 
 export default async function AttendancePage({ searchParams }: { searchParams: Promise<{ d?: string; store?: string }> }) {
-  await requireManager(); // ページでも必ず確かめる（画面の枠の確認と並行して描かれるため）
+  const viewer=await requireManager(); // ページでも必ず確かめる（画面の枠の確認と並行して描かれるため）
   const sp = await searchParams;
   const now = jstParts();
   const d = /^\d{4}-\d{2}-\d{2}$/.test(sp.d ?? '') ? sp.d! : now.date;
@@ -35,6 +37,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
     d < weekFrom || d > now.date ? publishedShifts(d, d, { storeId: store?.id }) : Promise.resolve(null),
     ratesFor(staff.map(s => s.id)),
   ]);
+  const photoIds=viewer.role==='admin'?await availablePhotoIds(punches.map(p=>p.id)):undefined;
   const shifts = otherDayShifts ?? weekShifts.filter(s => s.work_date === d);
   const weekPunches = historyPunches.filter(p => p.work_date >= weekFrom);
   const found = anomaliesFromReads(store?.id ?? null, weekFrom, now.date, staffAll, historyPunches, weekShifts, now.date);
@@ -57,6 +60,11 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
     else if (sh && sum.lastOut !== null && sum.lastOut < sh.end_min - 5) flags.push(['early', `早退 ${sh.end_min - sum.lastOut}分`]);
     if (sh && sum.lastOut !== null && sum.lastOut > sh.end_min + 14) flags.push(['ot', `残業 ${sum.lastOut - sh.end_min}分`]);
     if (sum.segments.length > 1) flags.push(['re', `${sum.segments.length}回に分けて勤務`]);
+    if (ps.some(isProvisionalOut)) flags.push(['late', '仮退勤・実績未確認']);
+    if (d === now.date) {
+      const limit = dailyLimit(ps, now.minute, d);
+      if (limit.kind !== 'none') flags.push([limit.kind === 'stop' ? 'late' : 'ot', limit.kind === 'stop' ? '8時間：作業終了確認' : '7時間30分：退勤準備']);
+    }
     if (d >= OVER8_FROM && sum.workMin > 480) flags.push(['ot', `8時間超（${(sum.workMin / 60).toFixed(1)}h）`]);
     return { s, ps, sh, sum, cost, plan, flags };
   }).filter((r) => r.ps.length || r.sh);
@@ -146,13 +154,13 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
             <tr key={s.id}>
               <td className="head"><b>{s.name}</b></td>
               <td data-label="予定" className="num">{sh ? (isSplit(sh.parts) ? <span title="時間帯が分かれたシフト">{partsText(sh.parts, ' ')}</span> : `${hm(sh.start_min)}〜${hm(sh.end_min)}`) : '—'}</td>
-              <td data-label="打刻" className="wrap full"><ManagerPunchLog punches={ps} /></td>
+              <td data-label="打刻" className="wrap full"><ManagerPunchLog punches={ps} photoIds={photoIds} canView={viewer.role==='admin'} /></td>
               <td data-label="休憩" className={`num${sum.breakMin ? '' : ' hide-sp'}`}>{sum.breakMin ? `${sum.breakMin}分${sum.breakAuto ? '（自動）' : ''}` : '—'}</td>
               <td data-label="実働" className={`num${sum.firstIn !== null ? '' : ' hide-sp'}`}>{sum.firstIn !== null ? `${(sum.workMin / 60).toFixed(1)}h` : '—'}</td>
               <td data-label="状態" className="wrap amt"><span style={{ marginLeft: 'auto' }}><span className={`stt s-${sum.state}`}>{STATE_LABEL[sum.state]}</span>{flags.map(([c, t]) => <span key={t} className={`flag f-${c}`}>{t}</span>)}</span></td>
               <td data-label="人件費" className={`num${cost ? '' : ' hide-sp'}`}>{cost ? yen(cost) : '—'}</td>
               <td className="acts" style={{ textAlign: 'right' }}>
-                <EditPunchesButton staffId={s.id} name={s.name} date={d} dateText={dateLabel(d)} punches={ps.map((p) => ({ id: Number(p.id), kind: p.kind, minute: p.minute }))} plan={sh ? { start: sh.start_min, end: sh.end_min } : null}
+                <EditPunchesButton staffId={s.id} name={s.name} date={d} dateText={dateLabel(d)} punches={ps.map((p) => ({ id: Number(p.id), kind: p.kind, minute: p.minute, via: p.via, original_minute: p.original_minute }))} plan={sh ? { start: sh.start_min, end: sh.end_min } : null}
                   requests={(requestsByDay.get(staffDateKey(s.id, d)) ?? []).map((q) => ({ id: Number(q.id), kind: q.kind, minute: q.minute, reason: q.reason }))} />
               </td>
             </tr>

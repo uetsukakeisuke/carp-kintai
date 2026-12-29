@@ -1,3 +1,4 @@
+import { punchPhotosEnabled } from '@/lib/punch-photo-data';
 import { redirect } from 'next/navigation';
 import { currentTerminal } from '@/lib/auth';
 import { listStaff, punchesBetween, publishedShifts } from '@/lib/data';
@@ -24,7 +25,7 @@ export default async function TerminalPage() {
     const sh = shifts.find((x) => x.staff_id === s.id);
     const date = openPrev ? addDays(now.date, -1) : now.date;
     const sum = summarizeDay(ps, { date, now: openPrev ? now.minute + 1440 : now.minute, plan: sh ? { start: sh.start_min, end: sh.end_min } : null });
-    return { id: s.id, name: s.name, date, state: sum.state, plan: sh ? { start: sh.start_min, end: sh.end_min } : null, punches: ps.map((x) => ({ kind: x.kind, minute: x.minute })) };
+    return { id: s.id, name: s.name, date, state: sum.state, plan: sh ? { start: sh.start_min, end: sh.end_min } : null, punches: ps.map((x) => ({ kind: x.kind, minute: x.minute, via: x.via, original_minute: x.original_minute })) };
   });
-  return <TerminalBoard storeName={t.store_name} rows={rows} managers={managers} />;
+  return <TerminalBoard photosEnabled={punchPhotosEnabled()} storeName={t.store_name} rows={rows} managers={managers} />;
 }

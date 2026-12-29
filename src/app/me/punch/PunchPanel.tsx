@@ -2,6 +2,7 @@
 import { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { punchAction, checkPunchCodeAction } from '@/app/actions';
+import type { FacePunchResult } from '@/lib/punch-photo';
 import { FaceStep } from '@/components/FaceStep';
 import { loadFace } from '@/lib/face-client';
 import type { PunchKind } from '@/lib/calc';
@@ -12,7 +13,7 @@ import { Clock } from '@/components/Clock';
 import { Keypad } from '@/components/Keypad';
 import { call } from '@/lib/call';
 
-export function PunchPanel({ allowed, reClockIn, breaks, staffId, face = true }: { allowed: PunchKind[]; reClockIn: boolean; breaks: boolean; serverNow: number; staffId: number; face?: boolean }) {
+export function PunchPanel({ allowed, reClockIn, breaks, staffId, face = true, photosEnabled = false }: { allowed: PunchKind[]; reClockIn: boolean; breaks: boolean; serverNow: number; staffId: number; face?: boolean; photosEnabled?:boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [toast, toastNode] = useToast();
@@ -32,7 +33,7 @@ export function PunchPanel({ allowed, reClockIn, breaks, staffId, face = true }:
 
   const close = () => { setKind(null); setCode(''); setErr(''); setFaceStep(null); };
   // 打刻コード（全員 1111）を入れると記録する
-  const record = (v: string, f?: { r: string; dist?: number }) => start(async () => {
+  const record = (v: string, f?: FacePunchResult) => start(async () => {
     const r = await call(() => punchAction(kind!, v, f));
     if (!r.ok) { setErr(r.error); setCode(''); setFaceStep(null); return; }
     close();
@@ -61,7 +62,7 @@ export function PunchPanel({ allowed, reClockIn, breaks, staffId, face = true }:
             {faceStep !== null ? (
               <>
                 {pending ? <p className="sub" style={{ textAlign: 'center' }}>記録しています…</p>
-                  : <FaceStep staffId={staffId} onResult={(f) => record(faceStep, f)} />}
+                  : <FaceStep photosEnabled={photosEnabled} staffId={staffId} onResult={(f) => record(faceStep, f)} />}
               </>
             ) : (
               <>

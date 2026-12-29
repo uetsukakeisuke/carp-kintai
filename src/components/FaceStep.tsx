@@ -1,41 +1,47 @@
 'use client';
 import { useState } from 'react';
 import { FaceCapture } from './FaceCapture';
-import { getLocalFace, saveLocalFace, faceDistance, FACE_THRESHOLD, type FaceOutcome } from '@/lib/face-local';
+import { PHOTO_NOTICE, PHOTO_NOTICE_TEXT, type FacePunchResult } from '@/lib/punch-photo';
+import { getLocalFace, saveLocalFace, faceDistance, FACE_THRESHOLD } from '@/lib/face-local';
 
 /**
  * 打刻前の顔の確認（端末ごとに独立）。
  * この端末にまだ顔がなければ、本人がその場で登録する。登録済みなら照合する。
  */
-export function FaceStep({ staffId, onResult }: { staffId: number; onResult: (r: { r: FaceOutcome; dist?: number }) => void }) {
+export function FaceStep({ staffId, onResult, photosEnabled = false }: { staffId: number; onResult: (r: FacePunchResult) => void; photosEnabled?:boolean }) {
   const has = !!getLocalFace(staffId);
   const [mode, setMode] = useState<'check' | 'register' | 'reregister'>(has ? 'check' : 'register');
   const [agree, setAgree] = useState(false);
-  const [ready, setReady] = useState(has);
+  const [ready, setReady] = useState(has&&!photosEnabled);
+  const [savePhoto,setSavePhoto]=useState(false);
 
-  const done = (d: number[]) => {
+  const done = (d: number[],jpeg?:string,source?:'camera'|'file') => {
+    const photo=savePhoto?{jpeg:jpeg??'',source:source??'camera',notice:PHOTO_NOTICE} as const:undefined;
     if (mode === 'check') {
       const f = getLocalFace(staffId);
       if (!f) return onResult({ r: 'skipped' });
       const dist = faceDistance(d, f.d);
-      return onResult({ r: dist < FACE_THRESHOLD ? 'ok' : 'mismatch', dist });
+      return onResult({ r: dist < FACE_THRESHOLD ? 'ok' : 'mismatch', dist, photo });
     }
     saveLocalFace(staffId, d);
-    onResult({ r: mode === 'register' ? 'registered' : 'reregistered' });
+    onResult({ r: mode === 'register' ? 'registered' : 'reregistered', photo });
   };
 
   if (!ready) {
     return (
       <div className="consent">
-        <b>{mode === 'reregister' ? 'この端末の顔を登録し直します' : 'この端末で、はじめに自分の顔を登録します'}</b>
+        <b>{mode === 'check' ? '打刻時の顔写真の確認' : mode === 'reregister' ? 'この端末の顔を登録し直します' : 'この端末で、はじめに自分の顔を登録します'}</b>
         <ul>
           <li>目的：勤怠打刻の本人確認（代わりに打刻することの防止）だけに使います</li>
-          <li>写真は保存しません。顔の特徴を表す数値だけを、<b>この端末の中に</b>保存します（会社のサーバーには送りません）</li>
+          <li>照合に使う顔の特徴を表す数値は、この端末だけに保存します。</li>
+          {photosEnabled && <li>{PHOTO_NOTICE_TEXT}</li>}
+          {!photosEnabled && <li>顔写真は保存しません。</li>}
           <li>次からは、打刻のたびにこの顔と照合します{mode === 'reregister' ? '。登録し直したことは店長に伝わります' : ''}</li>
         </ul>
-        <label><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> 内容を理解し、同意します</label>
+        {mode!=='check' && <label><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> 端末への顔登録に同意します</label>}
         <div className="row" style={{ gap: 8, justifyContent: 'center', marginTop: 6 }}>
-          <button type="button" className="btn primary" disabled={!agree} onClick={() => setReady(true)}>顔を登録して打刻</button>
+          {photosEnabled && <button type="button" className="btn primary" disabled={mode!=='check'&&!agree} onClick={() => {setSavePhoto(true);setReady(true);}}>写真を保存して打刻</button>}
+          <button type="button" className={photosEnabled?'btn':'btn primary'} disabled={mode!=='check'&&!agree} onClick={() => {setSavePhoto(false);setReady(true);}}>{photosEnabled?'写真を保存せず顔確認して打刻':'顔を登録して打刻'}</button>
           <button type="button" className="btn ghost" onClick={() => onResult({ r: 'skipped' })}>顔なしで打刻（店長確認）</button>
         </div>
       </div>
@@ -43,11 +49,11 @@ export function FaceStep({ staffId, onResult }: { staffId: number; onResult: (r:
   }
   return (
     <>
-      <p className="meta" style={{ margin: 0 }}>{mode === 'check' ? '本人確認のため、顔をカメラに向けてください。写真は保存されません。' : '登録する顔を写してください（本人だけが写るように）。'}</p>
-      <FaceCapture key={mode} onDone={done} onSkip={() => onResult({ r: 'skipped' })} skipLabel="顔なしで打刻（店長確認）" />
+      <p className="meta" style={{ margin: 0 }}>{mode === 'check' ? savePhoto?'本人確認のため顔をカメラに向けてください。照合した写真を保存します。':'本人確認のため顔をカメラに向けてください。写真は保存されません。' : '登録する顔を写してください（本人だけが写るように）。'}</p>
+      <FaceCapture key={mode} capturePhoto={savePhoto} onDone={done} onSkip={() => onResult({ r: 'skipped' })} skipLabel="顔なしで打刻（店長確認）" />
       {mode === 'check' && (
         <p className="sub" style={{ textAlign: 'center', margin: 0 }}>
-          うまく照合できないときは <button type="button" className="linkbtn" onClick={() => { setMode('reregister'); setAgree(false); setReady(false); }}>この端末の顔を登録し直す</button>
+          うまく照合できないときは <button type="button" className="linkbtn" onClick={() => { setMode('reregister'); setSavePhoto(false); setAgree(false); setReady(false); }}>この端末の顔を登録し直す</button>
         </p>
       )}
     </>

@@ -39,6 +39,7 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
   ]);
   // 給与計算の前に見るもの：8時間超と、直す必要のあるもの・確認するもの（参考は除く）
   const over8 = found.filter((f) => f.code === 'over8');
+  const provisional = found.filter(f => f.code === 'auto');
   const check = found.filter((f) => f.level !== 'info');
   const shift = (k: string, n: number) => { const [yy, mm] = k.split('-').map(Number); const t = yy * 12 + (mm - 1) + n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
   const cur = now.slice(0, 7);
@@ -69,6 +70,7 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
         </div>
       </div>
 
+      {provisional.length > 0 && <div className="banner bad" role="alert"><span><b>仮の自動退勤が{provisional.length}日分未確認です。給与確定前に確認してください。</b>　実際の退勤・休憩を本人に確認して勤怠実績を修正してください（8時間超も記録・集計します）。</span></div>}
       {over8.length > 0 && (
         <div className="banner warn"><span><b>8時間を超えて勤務した日が{over8.length}件あります（12/17〜）。</b>　給与計算の前に確認してください（8時間を超えた分は残業時間に入っています）：
           {over8.slice(0, 10).map((f, i) => <span key={i}>{i ? '、' : ''}<Link href={`/manage/attendance?d=${f.date}`}>{f.name} {dateLabel(f.date)}（{f.text.replace(/^実働 /, '').replace(/（.*$/, '')}）</Link></span>)}{over8.length > 10 ? ` ほか${over8.length - 10}件` : ''}</span></div>

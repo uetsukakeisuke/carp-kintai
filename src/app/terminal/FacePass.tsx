@@ -1,12 +1,14 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { terminalStateAction, terminalPunchAction, checkPunchCodeAction } from '@/app/actions';
-import { nextKinds, lastKind, shownPunches, type PunchKind } from '@/lib/calc';
-import { detectFace, loadFace, faceBackend } from '@/lib/face-client';
+import { allowedActualPunches } from '@/lib/work-rules';
+import { lastKind, shownPunches, type PunchKind } from '@/lib/calc';
+import { detectFace, loadFace, faceBackend, freezeFaceFrame } from '@/lib/face-client';
 import { identify, saveLocalFace, PASS_THRESHOLD } from '@/lib/face-local';
 import { Keypad } from '@/components/Keypad';
 import { PUNCH_LABEL } from '@/components/PunchLog';
 import { call } from '@/lib/call';
+import { PHOTO_NOTICE, PHOTO_NOTICE_TEXT } from '@/lib/punch-photo';
 
 /**
  * 顔パス打刻（店舗に置いた会社のiPhone用）。
@@ -14,10 +16,10 @@ import { call } from '@/lib/call';
  *  - 今日まだ打刻していない人 → 3秒後に自動で出勤
  *  - 勤務中・休憩中・退勤後の人 → 休憩・退勤・もう一度出勤のボタンを出す
  *  - 登録されていない顔 → 「はじめての方」から、名前と打刻コードで本人が登録
- * 顔の特徴はこの端末の中だけに保存し、サーバーには照合の結果だけを送る。
+ * 顔の特徴は端末内。写真保存が有効な場合は本人選択の打刻時に照合画像だけを送る。
  */
 type Row = { id: number; name: string; date?: string; punches?: { kind: PunchKind; minute: number }[] };
-type Found = { id: number; name: string; date: string; punches: { kind: PunchKind; minute: number }[]; dist: number | null; registered: boolean; code: string };
+type Found = { id: number; name: string; date: string; punches: { kind: PunchKind; minute: number }[]; dist: number | null; registered: boolean; code: string; photo?:string };
 type Phase =
   | { t: 'scan' } | { t: 'loading'; name: string } | { t: 'found'; f: Found; countdown: number | null }
   | { t: 'done'; text: string; bad?: boolean } | { t: 'unknown' }
@@ -30,7 +32,7 @@ const GONE_MS = 1200; // 打刻した人がカメラの前から離れたとみ�
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hm = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;
 
-export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunched: () => void; onNameMode: () => void }) {
+export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }: { photosEnabled?:boolean; rows: Row[]; onPunched: () => void; onNameMode: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const [cam, setCam] = useState<'starting' | 'on' | 'error'>('starting');
   const [ready, setReady] = useState(false);
@@ -76,27 +78,28 @@ export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunch
     setPhase({ t: 'scan' });
   }, []);
 
-  const punch = useCallback(async (f: Found, kind: PunchKind) => {
+  const punch = useCallback(async (f: Found, kind: PunchKind, savePhoto=false) => {
     setPhase({ t: 'loading', name: f.name });
-    const r = await call(() => terminalPunchAction(f.id, f.code, kind, f.registered ? { r: 'registered' } : { r: 'ok', dist: f.dist ?? undefined }));
+    const photo=photosEnabled&&savePhoto?{jpeg:f.photo??'',source:'camera' as const,notice:PHOTO_NOTICE}:undefined;
+    const r = await call(() => terminalPunchAction(f.id, f.code, kind, f.registered ? { r: 'registered',photo } : { r: 'ok', dist: f.dist ?? undefined,photo }));
     setPhase({ t: 'done', text: r.ok ? `${f.name}さん　${r.message}` : r.error, bad: !r.ok });
     if (r.ok) onPunched();
     // 打刻した人は、前に立ち続けていても2秒たてば（離れて戻ればすぐ）また画面を出す
     setTimeout(() => { if (phaseRef.current.t === 'done') back(f.id, 2); }, 1500);
-  }, [back, onPunched]);
+  }, [back, onPunched,photosEnabled]);
 
   // 本人とわかったら、その人の今日の状態を読み、出勤前なら自動で出勤へ
-  const found = useCallback(async (row: Row, dist: number | null, registered = false, code = '') => {
+  const found = useCallback(async (row: Row, dist: number | null, registered = false, code = '', photo?:string) => {
     const show = (punches: { kind: PunchKind; minute: number }[], date: string) =>
-      setPhase({ t: 'found', f: { id: row.id, name: row.name, date, punches, dist, registered, code }, countdown: punches.length === 0 ? AUTO_SEC : null });
+      setPhase({ t: 'found', f: { id: row.id, name: row.name, date, punches, dist, registered, code,photo }, countdown: !photosEnabled&&punches.length === 0 ? AUTO_SEC : null });
     if (row.punches) show(row.punches, row.date ?? ''); else setPhase({ t: 'loading', name: row.name });
     const x = await call(() => terminalStateAction(row.id));
     const cur = phaseRef.current;
     if (!x.ok) { if (!row.punches) { setPhase({ t: 'done', text: x.error, bad: true }); setTimeout(() => back(row.id), 3000); } return; }
     // スマホで打刻していたなど、端末の情報が古かったときだけ画面を直す
     const stillMe = (cur.t === 'found' && cur.f.id === row.id) || (cur.t === 'loading' && cur.name === row.name);
-    if (stillMe && (!row.punches || x.date !== row.date || x.punches.length !== row.punches.length)) show(x.punches, x.date);
-  }, [back]);
+    if (stillMe && (!row.punches || x.date !== row.date || JSON.stringify(x.punches) !== JSON.stringify(row.punches))) show(x.punches, x.date);
+  }, [back,photosEnabled]);
 
   // 自動出勤のカウントダウン
   useEffect(() => {
@@ -129,7 +132,7 @@ export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunch
         let gap = 120;
         const t0 = performance.now();
         try {
-          const r = await detectFace(v, MIN_SIZE);
+          const r = await detectFace(photosEnabled?freezeFaceFrame(v):v, MIN_SIZE,photosEnabled);
           if (!alive) break;
           const cur = phaseRef.current;
           if ('err' in r) {
@@ -144,7 +147,7 @@ export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunch
             if (now0 - speedAt.current > 3000) { speedAt.current = now0; setSpeed(Math.round(now0 - t0)); } // 表示の書き換えは3秒に1回まで
             if (cur.t === 'reg-capture') {
               saveLocalFace(cur.row.id, r.d);
-              await found(cur.row, null, true, cur.code);
+              await found(cur.row, null, true, cur.code,r.photo);
             } else if (cur.t === 'scan') {
               const m = identify(r.d);
               const now = Date.now(), ig = ignore.current;
@@ -163,7 +166,7 @@ export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunch
                 const sure = m.dist < SURE && m.second - m.dist > 0.08;
                 if (sure || st.n >= 2) {
                   const row = rows.find((x) => x.id === m.staffId);
-                  if (row) { streak.current = { id: 0, n: 0, unknown: 0 }; await found(row, m.dist); }
+                  if (row) { streak.current = { id: 0, n: 0, unknown: 0 }; await found(row, m.dist,false,'',r.photo); }
                 }
               }
             }
@@ -173,12 +176,13 @@ export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunch
       }
     })();
     return () => { alive = false; };
-  }, [ready, cam, rows, found]);
+  }, [ready, cam, rows, found,photosEnabled]);
 
   const p = phase;
   const greet = () => { const h = new Date().getHours(); return h < 11 ? 'おはようございます' : h < 17 ? 'こんにちは' : 'おつかれさまです'; };
   return (
     <div className="fp">
+      {photosEnabled&&<p className="sub" style={{textAlign:'center'}}>{PHOTO_NOTICE_TEXT} 写真保存は打刻ボタンで選択した場合のみです。</p>}
       <div className={`fp-cam${p.t === 'found' || p.t === 'done' || p.t === 'loading' ? ' dim' : ''}`}>
         <video ref={video} playsInline muted aria-label="カメラの映像" />
         <i className="faceguide" aria-hidden />
@@ -200,6 +204,7 @@ export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunch
               return (
                 <>
                   <b className="fp-name">{p.f.name}さん</b>
+                  {photosEnabled&&<p className="sub">{PHOTO_NOTICE_TEXT}</p>}
                   <span className="sub">{greet()}{p.f.registered ? '（この端末に顔を登録しました）' : ''}</span>
                   {p.countdown !== null ? (
                     <>
@@ -213,8 +218,8 @@ export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunch
                     <>
                       <span className="sub">{last ? `最後の打刻：${PUNCH_LABEL[last.kind]} ${hm(last.minute)}` : ''}</span>
                       <div className="fp-btns">
-                        {nextKinds(p.f.punches, p.f.date).map((k) => (
-                          <button key={k} className={`pbtn p-${k}`} onClick={() => punch(p.f, k)}>{k === 'in' && lk === 'out' ? 'もう一度出勤' : PUNCH_LABEL[k]}</button>
+                        {allowedActualPunches(p.f.punches, p.f.date).map((k) => (
+                          <div key={k}><button className={`pbtn p-${k}`} onClick={() => punch(p.f, k,photosEnabled)}>{k === 'in' && lk === 'out' ? 'もう一度出勤' : PUNCH_LABEL[k]}{photosEnabled?'（写真保存）':''}</button>{photosEnabled&&<button className="btn ghost" onClick={()=>punch(p.f,k,false)}>{PUNCH_LABEL[k]}（写真なし）</button>}</div>
                         ))}
                       </div>
                       <button className="btn" onClick={() => back(p.f.id, 15)}>閉じる（別の人です）</button>
@@ -265,8 +270,9 @@ export function FacePass({ rows, onPunched, onNameMode }: { rows: Row[]; onPunch
             <b>{p.row.name}さんの顔をこの端末に登録します</b>
             <ul>
               <li>目的：勤怠打刻の本人確認（顔パス）だけに使います</li>
-              <li>写真は保存しません。顔の特徴を表す数値だけを、<b>この端末の中に</b>保存します（会社のサーバーには送りません）</li>
-              <li>登録すると、次からはカメラの前に立つだけで本人と判定されます</li>
+              <li>顔の特徴を表す数値はこの端末だけに保存します。</li>
+              {photosEnabled?<li>{PHOTO_NOTICE_TEXT}</li>:<li>写真は保存しません。</li>}
+              <li>登録すると、次からはカメラの前に立つと本人確認を行います</li>
               <li>マスクを外して、正面からカメラを見てください</li>
             </ul>
             <label><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> 内容を理解し、同意します</label>

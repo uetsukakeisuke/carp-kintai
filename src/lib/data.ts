@@ -1,7 +1,9 @@
 import 'server-only';
+import { storePunchPhoto } from './punch-photo-data';
 import type postgres from 'postgres';
 import { sql, audit } from './db';
-import { nextKinds, autoBreakDay, decideWorkDay, type Punch, type PunchKind, type WageRate } from './calc';
+import { autoBreakDay, decideWorkDay, summarizeDay, type Punch, type PunchKind, type WageRate } from './calc';
+import { allowedActualPunches, isProvisionalOut } from './work-rules';
 import { addDays, DAY_BOUNDARY_MIN, jstParts, ymd, daysInMonth } from './time';
 import { cleanParts, type Part } from './shift-parts';
 import { attendancePunches, type ValidBulkAttendance } from './attendance-bulk';
@@ -58,7 +60,7 @@ export async function punchesBetween(from: string, to: string, staffId?: number,
  * 打刻する勤務日と時刻（分）を決める。
  * 深夜 5:00 より前で、前日の勤務が退勤していなければ「前日の続き」（例：翌1:30 → 前日の 25:30）。
  */
-export async function resolveWorkDay(staffId: number, now = new Date(), q: postgres.Sql = sql): Promise<{ date: string; minute: number; punches: Punch[] }> {
+export async function resolveWorkDay(staffId: number, now = new Date(), q: postgres.Sql = sql): Promise<{ date: string; minute: number; punches: PunchRow[] }> {
   const t = jstParts(now);
   if (t.minute < DAY_BOUNDARY_MIN) {
     const prev = addDays(t.date, -1);
@@ -75,18 +77,27 @@ export const LOCK = { punch: 7101, hopes: 7102, month: 7103 } as const;
 /** 店舗と月を1つの番号に（月ごとの公開・取り込みの順番待ち用） */
 export const monthKey = (storeId: number, year: number, month: number) => storeId * 10000 + (year - 2000) * 12 + month;
 
-export async function recordPunch(staffId: number, kind: PunchKind, via: 'mobile' | 'terminal', face: { face: string; distance: number | null } | null = null): Promise<{ ok: true; date: string; minute: number } | { ok: false; error: string }> {
+export async function recordPunch(staffId: number, kind: PunchKind, via: 'mobile' | 'terminal', face: { face: string; distance: number | null } | null = null, photo?: unknown): Promise<{ ok: true; date: string; minute: number; photoSaved?: boolean; over8?: boolean; replacedProvisional?: boolean } | { ok: false; error: string }> {
   // 同じ人の打刻は1つずつ順番に（スマホと店舗端末から同時に押されても、同じ打刻を二重に入れない）
   return sql.begin(async (tx) => {
     await tx`select pg_advisory_xact_lock(${LOCK.punch}, ${staffId})`;
     const day = await resolveWorkDay(staffId, new Date(), tx as unknown as postgres.Sql); // 順番が来てから、同じ接続で今の打刻を読む
     if (kind === 'break_start' && autoBreakDay(day.date)) return { ok: false as const, error: '休憩の打刻はなくなりました（自動で引きます）。画面を更新してください。' };
-    if (!nextKinds(day.punches, day.date).includes(kind)) return { ok: false as const, error: 'いまはこの打刻はできません。画面を更新して状態を確認してください。' };
+    if (!allowedActualPunches(day.punches, day.date).includes(kind)) return { ok: false as const, error: 'いまはこの打刻はできません。画面を更新して状態を確認してください。' };
     const last = day.punches[day.punches.length - 1];
-    if (last && day.minute - last.minute < 1 && last.kind === kind) return { ok: false as const, error: '同じ打刻が続けて押されました。' };
+    const replacedProvisional = !!last && kind === 'out' && isProvisionalOut(last);
+    if (last && !replacedProvisional && day.minute - last.minute < 1 && last.kind === kind) return { ok: false as const, error: '同じ打刻が続けて押されました。' };
     const [st] = await tx<{ store_id: number | null }[]>`select store_id from staff where id = ${staffId}`;
-    await tx`insert into punches (staff_id, store_id, work_date, kind, minute, via, face, face_distance) values (${staffId}, ${st?.store_id ?? null}, ${day.date}, ${kind}, ${day.minute}, ${via}, ${face?.face ?? null}, ${face?.distance ?? null})`;
-    return { ok: true as const, date: day.date, minute: day.minute };
+    // 仮退勤だけを無効にして実際の打刻を追加する。元データは履歴に残す。
+    if (replacedProvisional) await tx`update punches set voided = true, correction_reason = '本人の実際の退勤打刻で置き換え' where id = ${last.id} and via = 'auto' and original_minute is null and not voided`;
+    const [inserted] = await tx<{id:string}[]>`insert into punches (staff_id, store_id, work_date, kind, minute, via, face, face_distance) values (${staffId}, ${st?.store_id ?? null}, ${day.date}, ${kind}, ${day.minute}, ${via}, ${face?.face ?? null}, ${face?.distance ?? null}) returning id`;
+    let photoSaved: boolean | undefined;
+    if(photo!==undefined && face && ['ok','mismatch','registered','reregistered'].includes(face.face)){
+      // Evidence must belong to the same new punch. Failure must not lose the time record.
+      try { photoSaved=await tx.savepoint(async sp=>storePunchPhoto(sp as unknown as postgres.Sql,inserted.id,photo)); } catch { photoSaved=false; }
+    }
+    const actual = summarizeDay([...(replacedProvisional ? day.punches.slice(0, -1) : day.punches), { kind, minute: day.minute }], { date: day.date, now: day.minute });
+    return { ok: true as const, date: day.date, minute: day.minute, over8: kind === 'out' && actual.workMin > 480, replacedProvisional, photoSaved };
   });
 }
 
@@ -306,13 +317,13 @@ export async function publishedShifts(from: string, to: string, opts: { storeId?
 
 // ---------------- 管理者による勤怠の直接修正 ----------------
 /** その日の打刻を、指定した内容にそろえる（変えた打刻は修正前の時刻を残し、消した打刻は無効にする。記録は消さない） */
-export async function replaceDayPunches(actorId: number, staffId: number, date: string, items: { id?: number | null; kind: PunchKind; minute: number }[], reason: string) {
-  let before: { id: number; kind: PunchKind; minute: number }[] = [];
+export async function replaceDayPunches(actorId: number, staffId: number, date: string, items: { id?: number | null; kind: PunchKind; minute: number }[], reason: string, confirmProvisional = false) {
+  let before: { id: number; kind: PunchKind; minute: number; via?: string; original_minute?: number | null }[] = [];
   await sql.begin(async (tx) => {
     await tx`select pg_advisory_xact_lock(${LOCK.punch}, ${staffId})`;
     // 順番が来てから、今の打刻を読む（直している間にスタッフが打刻しても食い違わないように）
-    before = (await tx<{ id: string | number; kind: PunchKind; minute: number }[]>`
-      select id, kind, minute from punches where staff_id = ${staffId} and work_date = ${date} and not voided order by minute, id`).map((p) => ({ ...p, id: Number(p.id) }));
+    before = (await tx<{ id: string | number; kind: PunchKind; minute: number; via: string; original_minute: number | null }[]>`
+      select id, kind, minute, via, original_minute from punches where staff_id = ${staffId} and work_date = ${date} and not voided order by minute, id`).map((p) => ({ ...p, id: Number(p.id) }));
     const [st] = await tx<{ store_id: number | null }[]>`select store_id from staff where id = ${staffId}`;
     const keep = new Set(items.filter((i) => i.id).map((i) => Number(i.id)));
     for (const p of before) {
@@ -321,7 +332,7 @@ export async function replaceDayPunches(actorId: number, staffId: number, date: 
     for (const it of items) {
       const old = it.id ? before.find((p) => p.id === Number(it.id)) : undefined;
       if (old) {
-        if (old.kind !== it.kind || old.minute !== it.minute) {
+        if (old.kind !== it.kind || old.minute !== it.minute || (confirmProvisional && isProvisionalOut(old))) {
           await tx`update punches set kind = ${it.kind}, minute = ${it.minute}, original_minute = coalesce(original_minute, ${old.minute}), correction_reason = ${reason} where id = ${old.id}`;
         }
       } else {

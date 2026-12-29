@@ -1,8 +1,9 @@
+import { punchPhotosEnabled } from '@/lib/punch-photo-data';
 import { Suspense } from 'react';
 import { requireUser } from '@/lib/auth';
 import { resolveWorkDay, publishedShifts, whoIsWorking } from '@/lib/data';
 import { NowWorking } from '@/components/NowWorking';
-import { summarizeDay, nextKinds, lastKind, shownPunches, autoBreakDay } from '@/lib/calc';
+import { summarizeDay, lastKind, shownPunches, autoBreakDay } from '@/lib/calc';
 import { jstParts, hm } from '@/lib/time';
 import { PunchPanel } from './PunchPanel';
 import { PunchLog, STATE_LABEL } from '@/components/PunchLog';
@@ -13,7 +14,8 @@ import { LedgerBrief } from '@/components/LedgerBrief';
 import { partsText, isSplit } from '@/lib/shift-parts';
 import { hopeRequestFor } from '@/lib/hope-notice';
 import { PushPrompt } from '@/components/PushToggle';
-import { workAlert } from '@/lib/work-rules';
+import { workAlert, isProvisionalOut, allowedActualPunches } from '@/lib/work-rules';
+import { DailyLimitBanner } from './DailyLimitBanner';
 import Link from '@/components/IntentLink';
 
 export default async function PunchPage() {
@@ -28,25 +30,25 @@ export default async function PunchPage() {
   const dayWord = day.date === jstParts().date ? '今日' : '前日';
   const planText = plan ? (isSplit(plan.parts) ? partsText(plan.parts) : `${hm(plan.start_min)}〜${hm(plan.end_min)}`) : '';
   const alert = workAlert(day.punches, day.minute, day.date);
-  const lastP = day.punches[day.punches.length - 1] as (typeof day.punches)[number] & { via?: string };
-  const autoOut = lastP?.kind === 'out' && lastP.via === 'auto' ? lastP.minute : null;
+  const autoOuts = day.punches.filter(isProvisionalOut);
   const hmm = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;
   return (
     <div className="narrow">
+      <DailyLimitBanner punches={day.punches.map(({ kind, minute }) => ({ kind, minute }))} date={day.date} minute={day.minute} serverNow={Date.now()} />
       {alert.kind === 'break' && (
         <div className="banner bad work-alert" role="alert">
-          <span><b>休憩を取ってください。</b>{autoB ? <>出勤から{Math.floor(alert.min / 60)}時間{alert.min % 60}分たちました。まだなら45分以上休んでください。</> : <>休憩なしで{Math.floor(alert.min / 60)}時間{alert.min % 60}分働いています。</>}<b>{hmm(alert.outAt)}</b>になると自動で退勤になります。</span>
+          <span><b>休憩を取ってください。</b>{autoB ? <>出勤から{Math.floor(alert.min / 60)}時間{alert.min % 60}分たちました。まだなら45分以上休んでください。</> : <>休憩なしで{Math.floor(alert.min / 60)}時間{alert.min % 60}分働いています。</>}<b>{hmm(alert.outAt)}</b>になると仮の退勤記録が入ります。実際の退勤時刻を打刻してください。</span>
         </div>
       )}
-      {autoOut !== null && (
+      {autoOuts.length > 0 && (
         <Link className="banner bad work-alert" href={`/me/calendar?ym=${day.date.slice(0, 7)}&d=${day.date}`}>
-          <span><b>{hmm(autoOut)}に自動で退勤にしました。</b>{autoB ? '出勤から9時間（休憩1時間を引いて8時間）' : '休憩なしで8時間'}に達したためです。まだ働いていた場合は、退勤時刻の修正を申請してください。</span>
+          <span><b>8時間で自動退勤処理しました（仮退勤・打刻忘れ確認）</b> 仮の退勤 {autoOuts.map(p => hmm(p.minute)).join('・')}。いま実際に退勤する場合は「退勤」を押してください。すでに退勤していた場合は、正しい退勤・休憩時間を修正申請してください。</span>
           <span className="btn primary">修正を申請する</span>
         </Link>
       )}
       <PushPrompt />
       <div className="punchcard">
-        <PunchPanel allowed={nextKinds(day.punches, day.date)} breaks={!autoB} reClockIn={lk === 'out'} serverNow={Date.now()} staffId={u.id} />
+        <PunchPanel photosEnabled={punchPhotosEnabled()} allowed={allowedActualPunches(day.punches, day.date)} breaks={!autoB} reClockIn={lk === 'out'} serverNow={Date.now()} staffId={u.id} />
         <div className="pstate">
           <span className={`stt s-${s.state}`}>{STATE_LABEL[s.state]}</span>
           <span className="sub">{plan ? `${dayWord}のシフト ${planText}` : '今日のシフトはありません'}</span>

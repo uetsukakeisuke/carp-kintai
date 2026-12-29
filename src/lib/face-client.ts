@@ -1,5 +1,6 @@
 'use client';
-// 端末（ブラウザ）の中で顔を見つけ、特徴（128個の数値）を計算する。写真はサーバーに送らない。
+// 顔特徴は端末内。明示的に選択した場合だけ、同一の照合フレームの顔部分を打刻証跡として用意する。
+import { PHOTO_MAX_BYTES } from './punch-photo';
 type FaceApi = typeof import('@vladmandic/face-api');
 let lib: Promise<FaceApi> | null = null;
 
@@ -38,13 +39,24 @@ export function loadFace(): Promise<FaceApi> {
   return lib;
 }
 
-export type Describe = { d: number[] } | { err: 'noface' | 'many' };
-export async function describeFace(src: HTMLCanvasElement | HTMLVideoElement | HTMLImageElement): Promise<Describe> {
+// ライブ動画を固定して照合と写真の時点を一致させる（別の人が写る後続フレームを使わない）。
+export function freezeFaceFrame(v: HTMLVideoElement): HTMLCanvasElement {
+  const c=document.createElement('canvas'),sc=Math.min(1,640/Math.max(v.videoWidth,v.videoHeight));
+  c.width=Math.round(v.videoWidth*sc); c.height=Math.round(v.videoHeight*sc);
+  c.getContext('2d')!.drawImage(v,0,0,c.width,c.height);return c;
+}
+function evidenceJpeg(src:HTMLCanvasElement, b:{x:number;y:number;width:number;height:number}):string|undefined{
+  const m=b.width*.15, x=Math.max(0,b.x-m),y=Math.max(0,b.y-m),w=Math.min(src.width-x,b.width+2*m),h=Math.min(src.height-y,b.height+2*m);
+  if(w<1||h<1)return; const sc=Math.min(1,320/Math.max(w,h)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(w*sc));c.height=Math.max(1,Math.round(h*sc));
+  const g=c.getContext('2d');if(!g)return;g.drawImage(src,x,y,w,h,0,0,c.width,c.height);const jpeg=c.toDataURL('image/jpeg',.8);return jpeg.length<=Math.ceil(PHOTO_MAX_BYTES/3)*4+23?jpeg:undefined;
+}
+export type Describe = { d: number[]; photo?: string } | { err: 'noface' | 'many' };
+export async function describeFace(src: HTMLCanvasElement | HTMLVideoElement | HTMLImageElement, capturePhoto = false): Promise<Describe> {
   const fa = await loadFace();
   const dets = await fa.detectAllFaces(src, new fa.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.45 })).withFaceLandmarks(true).withFaceDescriptors();
   if (!dets.length) return { err: 'noface' };
   if (dets.length > 1) return { err: 'many' };
-  return { d: Array.from(dets[0].descriptor).map((x) => Math.round(x * 1e5) / 1e5) };
+  return { d: Array.from(dets[0].descriptor).map((x) => Math.round(x * 1e5) / 1e5), photo: capturePhoto && src instanceof HTMLCanvasElement ? evidenceJpeg(src,dets[0].detection.box):undefined };
 }
 
 export function fileToCanvas(file: File): Promise<HTMLCanvasElement> {
@@ -72,9 +84,9 @@ export const FACE_ERR: Record<string, string> = {
  * 顔パス用：まず小さく速い探し方で顔の位置と大きさだけを見て、近くに立った人がいるときだけ、
  * その顔の周りを切り出して特徴を計算する（毎回まるごと計算しないので速い）。
  */
-export type Detected = { d: number[]; size: number } | { err: 'noface' | 'many' } | { err: 'far'; size: number };
+export type Detected = { d: number[]; size: number; photo?: string } | { err: 'noface' | 'many' } | { err: 'far'; size: number };
 let crop: HTMLCanvasElement | null = null;
-export async function detectFace(src: HTMLVideoElement | HTMLCanvasElement, minSize = 0): Promise<Detected> {
+export async function detectFace(src: HTMLVideoElement | HTMLCanvasElement, minSize = 0, capturePhoto = false): Promise<Detected> {
   const fa = await loadFace();
   const W = src instanceof HTMLVideoElement ? src.videoWidth : src.width;
   const H = src instanceof HTMLVideoElement ? src.videoHeight : src.height;
@@ -82,7 +94,7 @@ export async function detectFace(src: HTMLVideoElement | HTMLCanvasElement, minS
   if (!boxes.length) return { err: 'noface' };
   // 一番大きい顔（いちばん近い人）を使う。同じくらいの大きさの顔が2つあれば判断しない
   const sorted = [...boxes].sort((a, b) => b.box.width - a.box.width);
-  if (sorted.length > 1 && sorted[1].box.width > sorted[0].box.width * 0.8) return { err: 'many' };
+  if (sorted.length > 1 && (capturePhoto || sorted[1].box.width > sorted[0].box.width * 0.8)) return { err: 'many' };
   const b = sorted[0].box, size = W ? b.width / W : 0;
   if (size < minSize) return { err: 'far', size };
   const m = b.width * 0.4;
@@ -93,5 +105,5 @@ export async function detectFace(src: HTMLVideoElement | HTMLCanvasElement, minS
   crop.getContext('2d')!.drawImage(src, x, y, w, h, 0, 0, crop.width, crop.height);
   const det = await fa.detectSingleFace(crop, new fa.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.4 })).withFaceLandmarks(true).withFaceDescriptor();
   if (!det) return { err: 'noface' };
-  return { d: Array.from(det.descriptor).map((v) => Math.round(v * 1e5) / 1e5), size };
+  return { d: Array.from(det.descriptor).map((v) => Math.round(v * 1e5) / 1e5), size, photo: capturePhoto && src instanceof HTMLCanvasElement ? evidenceJpeg(src,b):undefined };
 }

@@ -3,6 +3,7 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { editPunchesAction } from '@/app/actions';
 import { summarizeDay, NEXT, autoBreakDay, shownPunches, enteredBreak, placeBreak, type PunchKind } from '@/lib/calc';
+import { isProvisionalOut } from '@/lib/work-rules';
 import { reqLabels } from '@/components/PunchLog';
 import { useToast } from '@/components/Toast';
 import { call } from '@/lib/call';
@@ -17,7 +18,7 @@ type Row = { key: number; id?: number; kind: PunchKind; minute: number };
 type Req = { id: number; kind: PunchKind; minute: number; reason: string };
 
 function Editor({ staffId, name, date, dateText, punches, plan, requests = [], onClose, onSaved }: {
-  staffId: number; name: string; date: string; dateText: string; punches: { id: number; kind: PunchKind; minute: number }[]; plan: { start: number; end: number } | null; requests?: Req[]; onClose: () => void; onSaved: (msg: string) => void;
+  staffId: number; name: string; date: string; dateText: string; punches: { id: number; kind: PunchKind; minute: number; via?: string; original_minute?: number | null }[]; plan: { start: number; end: number } | null; requests?: Req[]; onClose: () => void; onSaved: (msg: string) => void;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -29,6 +30,8 @@ function Editor({ staffId, name, date, dateText, punches, plan, requests = [], o
   const [brkAt, setBrkAt] = useState<[number, number] | null>(null); // 申請の時刻をそのまま使うとき（申請が「承認」になるように）
   const [rows, setRows] = useState<Row[]>(() => shownPunches(punches, date).map((p, i) => ({ key: i, id: p.id, kind: p.kind, minute: p.minute })));
   const [reason, setReason] = useState('');
+  const provisional = punches.some(isProvisionalOut);
+  const [confirmed, setConfirmed] = useState(false);
   const [err, setErr] = useState('');
   let seq = 100;
   const sorted = [...rows].sort((a, b) => a.minute - b.minute);
@@ -67,8 +70,10 @@ function Editor({ staffId, name, date, dateText, punches, plan, requests = [], o
   const fillPlan = () => plan && setRows((x) => [...x.filter((r) => r.id).map((r) => r), ...(x.some((r) => r.kind === 'in') ? [] : [{ key: Date.now(), kind: 'in' as PunchKind, minute: plan.start }]), ...(x.some((r) => r.kind === 'out') ? [] : [{ key: Date.now() + 1, kind: 'out' as PunchKind, minute: plan.end }])]);
   const save = () => {
     setErr('');
+    if (provisional && autoB && brk === null) { setErr('実際に取った休憩分数を入力してください（休憩なしも選択できます）'); return; }
+    if (provisional && (!confirmed || !reason.trim())) { setErr('本人に実際の退勤・休憩時間を確認し、理由を記入してください'); return; }
     start(async () => {
-      const r = await call(() => editPunchesAction(staffId, date, all.map((x) => ({ id: x.id ?? null, kind: x.kind, minute: x.minute })), reason));
+      const r = await call(() => editPunchesAction(staffId, date, all.map((x) => ({ id: x.id ?? null, kind: x.kind, minute: x.minute })), reason, provisional && confirmed));
       if (!r.ok) { setErr(r.error); return; }
       onSaved(r.message ?? '直しました'); onClose();
     });
@@ -129,7 +134,8 @@ function Editor({ staffId, name, date, dateText, punches, plan, requests = [], o
         </div>
         {bad ? <p className="err">{bad}。{!autoB ? '出勤 →（休憩開始 → 休憩終了）→ 退勤 の順にしてください。' : !bad.startsWith('休憩') && '出勤 → 退勤 の順にしてください。'}</p>
           : sorted.length > 0 && <div className="delta">実働 <b className="num">{(sum.workMin / 60).toFixed(2).replace(/\.?0+$/, '')}時間</b>（休憩 {sum.breakMin}分{sum.breakAuto ? '・自動' : ''}）{sum.state === 'missing' && '・退勤がまだありません'}</div>}
-        <label className="sub" htmlFor="peR" style={{ display: 'block', marginTop: 10 }}>理由（任意）</label>
+        {provisional && <label className="banner warn"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />本人に実際の退勤時刻と休憩を確認済み（8時間超も含め実際の勤務を登録）</label>}
+        <label className="sub" htmlFor="peR" style={{ display: 'block', marginTop: 10 }}>理由（{provisional ? '必須' : '任意'}）</label>
         <input id="peR" className="in" style={{ width: '100%' }} value={reason} maxLength={200} placeholder="例：退勤の押し忘れ" onChange={(e) => setReason(e.target.value)} />
         {err && <p className="err" role="alert">{err}</p>}
         <p className="sub" style={{ margin: '8px 0 0' }}>直した打刻は「修正済み」と表示され、修正前の時刻と理由が記録に残ります。</p>
@@ -143,7 +149,7 @@ function Editor({ staffId, name, date, dateText, punches, plan, requests = [], o
 }
 
 /** 勤怠実績の各行の「直す」ボタン */
-export function EditPunchesButton(p: { staffId: number; name: string; date: string; dateText: string; punches: { id: number; kind: PunchKind; minute: number }[]; plan: { start: number; end: number } | null; requests?: Req[]; label?: string }) {
+export function EditPunchesButton(p: { staffId: number; name: string; date: string; dateText: string; punches: { id: number; kind: PunchKind; minute: number; via?: string; original_minute?: number | null }[]; plan: { start: number; end: number } | null; requests?: Req[]; label?: string }) {
   const [open, setOpen] = useState(false);
   const [toast, node] = useToast();
   return (

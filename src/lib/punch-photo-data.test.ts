@@ -1,0 +1,20 @@
+import {beforeAll,afterAll,describe,it,expect,vi} from 'vitest';
+import {PGlite} from '@electric-sql/pglite';
+import {readFileSync} from 'node:fs';
+const mock=vi.hoisted(()=>({db:null as any,audit:vi.fn()}));
+vi.mock('server-only',()=>({}));
+vi.mock('./db',()=>({sql:async(parts:TemplateStringsArray,...args:unknown[])=>(await mock.db.query(parts.reduce((s,p,i)=>s+(i?'$'+i:'')+p,''),args)).rows,audit:mock.audit}));
+import {storePunchPhoto,availablePhotoIds,readPunchPhoto,purgeExpiredPunchPhotos,punchPhotosEnabled} from './punch-photo-data';
+import {PHOTO_NOTICE} from './punch-photo';
+import {sql} from './db';
+const db=new PGlite();
+const jpeg=readFileSync(new URL('./test-fixtures/punch-photo-synthetic.jpg',import.meta.url));
+const input={jpeg:'data:image/jpeg;base64,'+jpeg.toString('base64'),source:'camera',notice:PHOTO_NOTICE};
+beforeAll(async()=>{mock.db=db;await db.exec('create table punches(id bigint primary key, voided bool default false); insert into punches(id) values(1),(2),(3),(4)');await db.exec(readFileSync(new URL('../../db/migrations/022_punch_photos.sql',import.meta.url),'utf8'));vi.stubEnv('PUNCH_PHOTO_KEY',Buffer.alloc(32,9).toString('base64'));vi.stubEnv('PUNCH_PHOTOS_ENABLED','1');});
+afterAll(async()=>{vi.unstubAllEnvs();await db.close()});
+describe('架空打刻の写真保管・期限・監査',()=>{
+ it('機能OFF、同意なし、キー不正なら保存しない',async()=>{vi.stubEnv('PUNCH_PHOTOS_ENABLED','0');expect(punchPhotosEnabled()).toBe(false);expect(await storePunchPhoto(sql,1,input)).toBe(false);vi.stubEnv('PUNCH_PHOTOS_ENABLED','1');expect(await storePunchPhoto(sql,1,{...input,notice:'old'})).toBe(false);vi.stubEnv('PUNCH_PHOTO_KEY','invalid');expect(await storePunchPhoto(sql,1,input)).toBe(false);vi.stubEnv('PUNCH_PHOTO_KEY',Buffer.alloc(32,9).toString('base64'));expect((await db.query('select * from punch_photos')).rows).toHaveLength(0);});
+ it('暗号保存し一致する打刻のみを返して閲覧を監査',async()=>{expect(await storePunchPhoto(sql,2,input)).toBe(true);const [row]=(await db.query<{encrypted_jpeg:Uint8Array,days:number}>('select encrypted_jpeg,extract(day from expires_at-created_at)::int as days from punch_photos where punch_id=2')).rows;expect(Buffer.from(row.encrypted_jpeg).includes(jpeg)).toBe(false);expect(row.days).toBe(60);expect(await readPunchPhoto(9,2)).toEqual(jpeg);expect(mock.audit).toHaveBeenCalledWith(9,'punch_photo_view',{punchId:2});expect(await readPunchPhoto(9,1)).toBeNull();expect(await availablePhotoIds([1,2])).toEqual(new Map([['2','camera']]));});
+ it('閲覧監査失敗時は復号しても返さない',async()=>{mock.audit.mockRejectedValueOnce(new Error('audit unavailable'));await expect(readPunchPhoto(9,2)).rejects.toThrow();});
+ it('取消済みと期限切れを表示せず、期限切れを削除',async()=>{expect(await storePunchPhoto(sql,3,input)).toBe(true);expect(await storePunchPhoto(sql,4,input)).toBe(true);await db.exec("update punches set voided=true where id=3; update punch_photos set expires_at=now()-interval '1 second' where punch_id=4");expect(await readPunchPhoto(9,3)).toBeNull();expect(await readPunchPhoto(9,4)).toBeNull();expect(await availablePhotoIds([3,4])).toEqual(new Map());await purgeExpiredPunchPhotos();expect((await db.query('select punch_id from punch_photos order by punch_id')).rows.map((r:any)=>Number(r.punch_id))).toEqual([2,3]);});
+});

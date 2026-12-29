@@ -58,7 +58,7 @@ function punchMessage(kind: PunchKind, minute: number) {
 }
 const CODE_ERR = '打刻コードが違います。もう一度入力してください。';
 // 顔の確認は端末の中で行い、結果だけを受け取る
-type FaceIn = { r?: string; dist?: number } | undefined;
+type FaceIn = { r?: string; dist?: number; photo?: unknown } | undefined;
 const FACE_VALUES = ['ok', 'mismatch', 'skipped', 'registered', 'reregistered'];
 function faceOf(f: FaceIn): { face: string; distance: number | null } | null {
   if (!f || !FACE_VALUES.includes(String(f.r))) return null;
@@ -81,9 +81,9 @@ export async function punchAction(kind: PunchKind, code: string, face?: FaceIn):
   if (!KINDS.includes(kind)) return { ok: false, error: '打刻の種類が正しくありません' };
   if (kind !== 'out' && !punchCodeOk(code)) return { ok: false, error: CODE_ERR }; // 退勤は打刻コード不要
   const f = faceOf(face);
-  const r = await recordPunch(u.id, kind, 'mobile', f);
+  const r = await recordPunch(u.id, kind, 'mobile', f, face?.photo);
   revalidatePath('/me');
-  return r.ok ? { ok: true, message: punchMessage(kind, r.minute) + faceNote(f) } : r;
+  return r.ok ? { ok: true, message: punchMessage(kind, r.minute) + faceNote(f) + (r.photoSaved===true ? '（確認写真を保存しました）' : r.photoSaved===false ? '（打刻は記録済み・写真は保存できませんでした）' : '') + (r.replacedProvisional ? '。8時間の勤務上限で仮退勤処理されていました。今回の実際の退勤を記録しました' : '') + (r.over8 ? '。実働8時間超：勤怠の確認が必要です' : '') } : r;
 }
 
 /** 店舗端末：その人の今日の状態を返す（打刻コードは、退勤以外を押したときに確かめる） */
@@ -91,7 +91,7 @@ export async function terminalStateAction(staffId: number) {
   const t = await currentTerminal();
   if (!t) return { ok: false as const, error: 'この端末は店舗端末として設定されていません' };
   const day = await resolveWorkDay(Number(staffId));
-  return { ok: true as const, date: day.date, punches: day.punches.map((p) => ({ kind: p.kind, minute: p.minute })) };
+  return { ok: true as const, date: day.date, punches: day.punches.map((p) => ({ kind: p.kind, minute: p.minute, via: p.via, original_minute: p.original_minute })) };
 }
 export async function terminalPunchAction(staffId: number, code: string, kind: PunchKind, face?: FaceIn): Promise<Result> {
   const t = await currentTerminal();
@@ -102,8 +102,8 @@ export async function terminalPunchAction(staffId: number, code: string, kind: P
   if (kind !== 'out' && f?.face !== 'ok' && !punchCodeOk(code)) return { ok: false, error: CODE_ERR };
   const [s] = await sql<{ id: number }[]>`select id from staff where id = ${Number(staffId)} and active`;
   if (!s) return { ok: false, error: 'このスタッフは利用できません' };
-  const r = await recordPunch(Number(staffId), kind, 'terminal', f);
-  return r.ok ? { ok: true, message: punchMessage(kind, r.minute) + faceNote(f) } : r;
+  const r = await recordPunch(Number(staffId), kind, 'terminal', f, face?.photo);
+  return r.ok ? { ok: true, message: punchMessage(kind, r.minute) + faceNote(f) + (r.photoSaved===true ? '（確認写真を保存しました）' : r.photoSaved===false ? '（打刻は記録済み・写真は保存できませんでした）' : '') + (r.replacedProvisional ? '。8時間の勤務上限で仮退勤処理されていました。今回の実際の退勤を記録しました' : '') + (r.over8 ? '。実働8時間超：勤怠の確認が必要です' : '') } : r;
 }
 
 /** 打刻の修正を申請する。出勤・休憩開始・休憩終了・退勤を1回でまとめて申請できる */
@@ -548,7 +548,7 @@ export async function resetSlipPinAction(staffId: number): Promise<Result> {
 }
 
 // ---------- 管理者による勤怠の修正 ----------
-export async function editPunchesAction(staffId: number, date: string, items: { id?: number | null; kind: PunchKind; minute: number }[], reason: string): Promise<Result> {
+export async function editPunchesAction(staffId: number, date: string, items: { id?: number | null; kind: PunchKind; minute: number }[], reason: string, confirmProvisional = false): Promise<Result> {
   const u = await requireManager();
   if (!isDate(date)) return { ok: false, error: '日付が正しくありません' };
   if (!Array.isArray(items) || items.length > 20) return { ok: false, error: '打刻の内容が正しくありません' };
@@ -565,7 +565,8 @@ export async function editPunchesAction(staffId: number, date: string, items: { 
     seq.push(it);
   }
   const why = String(reason ?? '').trim().slice(0, 200) || '管理者が修正';
-  const { resolved } = await replaceDayPunches(u.id, Number(staffId), date, sorted, why);
+  if (confirmProvisional && !String(reason ?? '').trim()) return { ok: false, error: '実際の退勤・休憩の確認理由を入力してください' };
+  const { resolved } = await replaceDayPunches(u.id, Number(staffId), date, sorted, why, confirmProvisional === true);
   revalidatePath('/manage/attendance');
   return { ok: true, message: resolved ? `勤怠を直しました（修正申請${resolved}件を承認にしました）` : '勤怠を直しました' };
 }

@@ -4,6 +4,7 @@ import { punchesBetween, publishedShifts, listCorrections } from '@/lib/data';
 import { summarizeDay, shownPunches, autoBreakDay, enteredBreak, planCost, type PunchKind } from '@/lib/calc';
 import { jstParts, daysInMonth, ymd, weekday, WD, hm, hshort, dateLabel, hoursLabel, addDays } from '@/lib/time';
 import { PunchLog, STATE_LABEL, reqLabels } from '@/components/PunchLog';
+import { isProvisionalOut } from '@/lib/work-rules';
 import { CorrectionForm } from './CorrectionForm';
 import { TaskList } from '@/components/TaskList';
 import { tasksOfStore, storeOf, toItem } from '@/lib/tasks';
@@ -62,6 +63,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     if (s.state === 'done') badge = <span className="cs ok">出勤済</span>;
     else if (s.state === 'working' || s.state === 'break') badge = <span className="cs now">{s.state === 'break' ? '休憩中' : '勤務中'}</span>;
     else if (s.state === 'missing' || s.state === 'absent') { badge = <span className="cs bad">{s.state === 'missing' ? '退勤なし' : '未出勤'}</span>; issues++; }
+    if (ps.some(isProvisionalOut)) { badge = <span className="cs bad">仮退勤</span>; if (s.state !== 'missing' && s.state !== 'absent') issues++; }
     const cls = ['cc', w === 0 ? 'sun' : w === 6 ? 'sat' : '', k === now.date ? 'today' : '', k === sel ? 'sel' : '', sh ? 'has' : ''].filter(Boolean).join(' ');
     cells.push(
       <Link key={k} className={cls} href={`/me/calendar?ym=${ym}&d=${k}`} scroll={false} aria-label={`${m}月${d}日${sh ? ' シフトあり' : ''}`}>
@@ -125,13 +127,14 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           : `${hm(sh.start_min)}〜${hm(sh.end_min)}`) : 'なし'}</span></div>
         <div className="cdrow"><span className="sub">打刻</span><span><PunchLog punches={shownPunches(ps, sel)} /></span></div>
         {s.firstIn !== null && <div className="cdrow"><span className="sub">実働</span><span className="num">{hoursLabel(s.workMin)}{s.breakMin ? `（休憩 ${s.breakMin}分${s.breakAuto ? '・自動' : ''}）` : autoBreakDay(sel) && !s.breakAuto ? '（休憩なし）' : ''}</span></div>}
+        {ps.some(isProvisionalOut) && <div className="banner bad"><span><b>仮退勤・実績未確認：</b>{ps.filter(isProvisionalOut).map(p => hm(p.minute)).join('・')}。実際の退勤と休憩を確認してください。8時間超の勤務も正確に申告してください。複数回勤務した日は店長にどの打刻を直すか伝えてください。</span></div>}
         {(['pending', 'approved', 'rejected'] as const).map((st) => {
           const qs = myReqs.filter((q) => q.status === st).sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
           return qs.length ? <div key={st} className={`reqst q-${st}`}>{reqLabels(qs, sel).map(([a, b]) => `${a} ${b}`).join('・')} に修正 ・ {st === 'pending' ? '承認待ち' : st === 'approved' ? '承認されました' : '却下されました'}</div> : null;
         })}
         {sel <= now.date && (s.firstIn !== null || sh) && (
           <CorrectionForm key={sel} autoBreakOn={autoBreakDay(sel)} breakNow={enteredBreak(ps)} date={sel} current={(['in', 'break_start', 'break_end', 'out'] as PunchKind[]).map((k) => ({ kind: k, minute: ps.find((p) => p.kind === k)?.minute ?? null }))}
-            suggested={s.state === 'done' && autoBreakDay(sel) ? [] : s.state === 'missing' ? 'out' : s.firstIn === null && sel < now.date ? ['in', 'out'] : 'in'} planStart={sh?.start_min ?? null} planEnd={sh?.end_min ?? null} />
+            suggested={ps.some(isProvisionalOut) && s.segments.length === 1 ? 'out' : s.state === 'done' && autoBreakDay(sel) ? [] : s.state === 'missing' ? 'out' : s.firstIn === null && sel < now.date ? ['in', 'out'] : 'in'} planStart={sh?.start_min ?? null} planEnd={sh?.end_min ?? null} />
         )}
         <div className="cdday">
           <div className="brief-h"><b>この日の予定</b></div>

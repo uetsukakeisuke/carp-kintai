@@ -1,13 +1,13 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { describeFace, fileToCanvas, loadFace, FACE_ERR } from '@/lib/face-client';
+import { describeFace, fileToCanvas, loadFace, FACE_ERR, freezeFaceFrame } from '@/lib/face-client';
 
 /**
- * カメラで顔を撮り、特徴（数値）を返す。写真そのものは保存も送信もしない。
+ * カメラで顔を撮り、特徴（数値）を返す。保存同意がある場合のみ照合フレームの顔部分も返す。
  * ライブのカメラ映像で自動的に撮影し、使えない端末では「写真を撮る」（端末のカメラ）に切り替える。
  */
-export function FaceCapture({ onDone, onSkip, skipLabel, busyText = '照合しています…' }: {
-  onDone: (d: number[]) => void; onSkip?: () => void; skipLabel?: string; busyText?: string;
+export function FaceCapture({ onDone, onSkip, skipLabel, busyText = '照合しています…', capturePhoto = false }: {
+  onDone: (d: number[], jpeg?:string, source?:'camera'|'file') => void; capturePhoto?:boolean; onSkip?: () => void; skipLabel?: string; busyText?: string;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -18,7 +18,7 @@ export function FaceCapture({ onDone, onSkip, skipLabel, busyText = '照合し�
   const lastErr = useRef('');
 
   const stop = () => { stream.current?.getTracks().forEach((t) => t.stop()); stream.current = null; };
-  const finish = (d: number[]) => { if (doneRef.current) return; doneRef.current = true; stop(); onDone(d); };
+  const finish = (d: number[], jpeg?:string, source?:'camera'|'file') => { if (doneRef.current) return; doneRef.current = true; stop(); onDone(d,jpeg,source); };
 
   useEffect(() => {
     let alive = true;
@@ -49,9 +49,9 @@ export function FaceCapture({ onDone, onSkip, skipLabel, busyText = '照合し�
       if (alive && !doneRef.current && v && v.readyState >= 2) {
         const t0 = performance.now();
         try {
-          const r = await describeFace(v);
+          const r = await describeFace(capturePhoto ? freezeFaceFrame(v):v,capturePhoto);
           if (!alive) return;
-          if ('d' in r) { finish(r.d); return; }
+          if ('d' in r) { finish(r.d,r.photo,'camera'); return; }
           const m = FACE_ERR[r.err];
           if (m === lastErr.current) setErr(m); // 2回続けて同じときだけ出す（ちらつかないように）
           lastErr.current = m;
@@ -68,8 +68,8 @@ export function FaceCapture({ onDone, onSkip, skipLabel, busyText = '照合し�
     if (!f) return;
     setBusy(true); setErr('');
     try {
-      const r = await describeFace(await fileToCanvas(f));
-      if ('d' in r) finish(r.d); else setErr(FACE_ERR[r.err]);
+      const r = await describeFace(await fileToCanvas(f),capturePhoto);
+      if ('d' in r) finish(r.d,r.photo,'file'); else setErr(FACE_ERR[r.err]);
     } catch { setErr(FACE_ERR.load); }
     setBusy(false);
   };
@@ -90,7 +90,7 @@ export function FaceCapture({ onDone, onSkip, skipLabel, busyText = '照合し�
           {busy ? busyText : '写真を撮る'}
           <input type="file" accept="image/*" capture="user" hidden disabled={busy} onChange={(e) => onFile(e.target.files?.[0])} data-testid="face-file" />
         </label>
-        {onSkip && <button type="button" className="btn ghost" onClick={() => { stop(); onSkip(); }}>{skipLabel ?? '写真なしで続ける'}</button>}
+        {onSkip && <button type="button" className="btn ghost" onClick={() => { doneRef.current=true; stop(); onSkip(); }}>{skipLabel ?? '写真なしで続ける'}</button>}
       </div>
       {err && mode === 'file' && <p className="err" role="alert" style={{ textAlign: 'center', margin: 0 }}>{err}</p>}
     </div>
