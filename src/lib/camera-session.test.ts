@@ -7,7 +7,7 @@ function fakeStream(){
  return {track,stream};
 }
 function fakeVideo(){
- const v={muted:false,defaultMuted:false,autoplay:false,playsInline:false,srcObject:null as MediaStream|null,currentTime:0,videoWidth:640,videoHeight:480,readyState:2,paused:true,setAttribute:vi.fn(),pause:vi.fn(),play:vi.fn()};
+ const v={addEventListener:vi.fn(),removeEventListener:vi.fn(),muted:false,defaultMuted:false,autoplay:false,playsInline:false,srcObject:null as MediaStream|null,currentTime:0,videoWidth:640,videoHeight:480,readyState:2,paused:true,setAttribute:vi.fn(),pause:vi.fn(),play:vi.fn()};
  v.pause.mockImplementation(()=>{v.paused=true;});
  v.play.mockImplementation(async()=>{v.paused=false;});
  return v;
@@ -35,7 +35,7 @@ describe('カメラ起動・復帰・安全な照合',()=>{
    const gum=vi.fn().mockResolvedValueOnce(a.stream).mockResolvedValueOnce(b.stream);
    const s=createCameraSession(node(v),x=>states.push(x),{getUserMedia:gum});
    await s.start();expect(s.status()).toBe('error');expect(a.track.stop).toHaveBeenCalled();
-   expect(states.at(-1)?.message).toBe(CAMERA_MESSAGES.denied);
+   expect(states.at(-1)?.message).toBe(CAMERA_MESSAGES.playbackDenied);
    await s.start();v.currentTime=1;await tick();expect(s.usable()).toBe(true);s.dispose();
  });
  it('readyState=0の黒画面を無限待機せず解放',async()=>{
@@ -70,7 +70,7 @@ describe('カメラ起動・復帰・安全な照合',()=>{
    const v=fakeVideo(),a=fakeStream();let resolve!:(s:MediaStream)=>void;
    const s=createCameraSession(node(v),()=>{},{getUserMedia:()=>new Promise(r=>{resolve=r;})});
    const pending=s.start();await tick(12001);
-   expect(s.status()).toBe('error');resolve(a.stream);await pending;
+   expect(s.status()).toBe('error');await pending;resolve(a.stream);await tick(0);
    expect(a.track.stop).toHaveBeenCalled();expect(v.srcObject).toBeNull();s.dispose();
  });
  it('制約不適合だけを軽い設定で再試行',async()=>{
@@ -91,12 +91,69 @@ describe('カメラ起動・復帰・安全な照合',()=>{
    await s.start();v.currentTime=1;await tick();a.track.dispatchEvent(new Event('ended'));
    expect(s.status()).toBe('error');expect(s.usable()).toBe(false);s.dispose();
  });
- it('対応ブラウザでは動画フレーム通知でのみ開始・停止を判断',async()=>{
+ it('RVFCが存在しても来ないChromium系では進行する映像の代替メタデータを使う',async()=>{
    const v=fakeVideo(),a=fakeStream(), callbacks=new Map<number,()=>void>();let seq=0;
    Object.assign(v,{requestVideoFrameCallback:vi.fn((cb:()=>void)=>{callbacks.set(++seq,cb);return seq;}),cancelVideoFrameCallback:vi.fn((id:number)=>callbacks.delete(id))});
    const s=createCameraSession(node(v),()=>{},{getUserMedia:async()=>a.stream});
-   await s.start();v.currentTime=1;await tick();expect(s.usable()).toBe(false);
+   await s.start();v.currentTime=1;await tick();expect(s.usable()).toBe(true);
    callbacks.get(1)?.();expect(s.usable()).toBe(true);
    await tick(7000);expect(s.status()).toBe('error');expect(s.usable()).toBe(false);s.dispose();
+ });
+ it('play()が未解決でも実際のフレーム進行を監視し復旧する（旧コードでは永遠に準備中）',async()=>{
+   const v=fakeVideo(),a=fakeStream();v.play.mockImplementation(()=>{v.paused=false;return new Promise(()=>{});});
+   const states:CameraSnapshot[]=[];
+   const s=createCameraSession(node(v),x=>states.push(x),{getUserMedia:async()=>a.stream});
+   await s.start();expect(states.at(-1)?.message).toBe(CAMERA_MESSAGES.playback);
+   expect(s.usable()).toBe(false);v.currentTime=.5;await tick();expect(s.usable()).toBe(true);s.dispose();
+ });
+ it('play()未解決かつ真の黒画面では段階表示後に必ず解放する',async()=>{
+   const v=fakeVideo(),a=fakeStream(),states:CameraSnapshot[]=[];v.readyState=0;
+   v.play.mockImplementation(()=>new Promise(()=>{}));
+   const s=createCameraSession(node(v),x=>states.push(x),{getUserMedia:async()=>a.stream});
+   await s.start();await tick(3000);expect(states.at(-1)?.message).toBe(CAMERA_MESSAGES.playbackSlow);
+   await tick(4000);expect(s.status()).toBe('error');expect(a.track.stop).toHaveBeenCalled();s.dispose();
+ });
+ it('再起動ボタン連打でOS許可要求を多重発行しない',async()=>{
+   const v=fakeVideo(),a=fakeStream();let resolve!:(s:MediaStream)=>void;
+   const gum=vi.fn(()=>new Promise<MediaStream>(r=>resolve=r));
+   const s=createCameraSession(node(v),()=>{},{getUserMedia:gum});
+   const first=s.start(),second=s.start(),third=s.start();await tick(0);
+   expect(gum).toHaveBeenCalledTimes(1);
+   resolve(a.stream);await Promise.all([first,second,third]);v.currentTime=1;await tick();
+   expect(s.usable()).toBe(true);expect(a.track.stop).not.toHaveBeenCalled();s.dispose();
+ });
+ it('StrictMode effectの破棄・再作成時も、未解決のカメラ許可を引き継ぐ',async()=>{
+   const v=fakeVideo(),a=fakeStream();let resolve!:(s:MediaStream)=>void;
+   const gum=vi.fn(()=>new Promise<MediaStream>(r=>resolve=r));
+   const first=createCameraSession(node(v),()=>{},{getUserMedia:gum});const p=first.start();
+   await tick(0);first.dispose();await p;
+   const second=createCameraSession(node(v),()=>{},{getUserMedia:gum});const q=second.start();
+   await tick(0);expect(gum).toHaveBeenCalledTimes(1);
+   resolve(a.stream);await q;v.currentTime=1;await tick();
+   expect(second.usable()).toBe(true);expect(a.track.stop).not.toHaveBeenCalled();second.dispose();
+ });
+ it('選んだ別のカメラへ切替時、古い許可待ち終了を待ってから接続し旧カメラを解放',async()=>{
+   const v=fakeVideo(),a=fakeStream(),b=fakeStream();let resolve!:(s:MediaStream)=>void;
+   const gum=vi.fn().mockImplementationOnce(()=>new Promise<MediaStream>(r=>resolve=r)).mockResolvedValueOnce(b.stream);
+   const s=createCameraSession(node(v),()=>{},{getUserMedia:gum});const p=s.start();await tick(0);
+   const q=s.start('real-camera');await tick(0);expect(gum).toHaveBeenCalledTimes(1);
+   resolve(a.stream);await Promise.all([p,q]);
+   expect(a.track.stop).toHaveBeenCalled();expect(gum).toHaveBeenCalledTimes(2);
+   expect(gum.mock.calls[1][0]).toMatchObject({video:{deviceId:{exact:'real-camera'}}});
+   v.currentTime=1;await tick();expect(s.usable()).toBe(true);s.dispose();
+ });
+ it('停止後に制約エラーが返っても新たなカメラ許可要求を出さない',async()=>{
+   const v=fakeVideo();let reject!:(e:unknown)=>void;
+   const gum=vi.fn(()=>new Promise<MediaStream>((_,r)=>reject=r));
+   const s=createCameraSession(node(v),()=>{},{getUserMedia:gum});
+   const p=s.start();await tick(0);s.stop();await p;
+   reject({name:'OverconstrainedError'});await tick(0);
+   expect(gum).toHaveBeenCalledTimes(1);s.dispose();
+ });
+ it('顔なし打刻等で停止したら許可待ちstartは即終了し、後着ストリームも破棄',async()=>{
+   const v=fakeVideo(),a=fakeStream();let resolve!:(s:MediaStream)=>void;
+   const s=createCameraSession(node(v),()=>{},{getUserMedia:()=>new Promise<MediaStream>(r=>resolve=r)});
+   const p=s.start();await tick(0);s.stop();await p;expect(s.status()).toBe('idle');
+   resolve(a.stream);await tick(0);expect(a.track.stop).toHaveBeenCalled();expect(v.srcObject).toBeNull();s.dispose();
  });
 });
