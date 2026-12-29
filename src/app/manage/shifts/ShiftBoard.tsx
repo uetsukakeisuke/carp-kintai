@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { saveShiftAction, saveBulkShiftAction, deleteShiftAction, publishAction } from '@/app/actions';
 import { planCost, wageAt, minWageAt, type WageRate, type MinWage } from '@/lib/calc';
@@ -11,6 +11,7 @@ import { partsOf, partsText, gapsOf, isSplit, type Part } from '@/lib/shift-part
 import { periodsOf, periodsLabel } from '@/lib/periods';
 import type { Window } from '@/lib/forecast';
 import { assignSlots, type Slot } from '@/lib/slot-rules';
+import { shiftDragMoved, shiftDragRange } from '@/lib/shift-drag';
 
 type Cell = { staff_id: number; work_date: string; start_min: number; end_min: number; parts?: Part[] | null };
 type Sh = { s: number; e: number; parts?: Part[] | null };
@@ -52,12 +53,28 @@ export function ShiftBoard(p: {
   const hopes = useMemo(() => Object.fromEntries(p.hopes.map((c) => [`${c.staff_id}|${c.work_date}`, { s: c.start_min, e: c.end_min, parts: c.parts ?? null } as Sh])), [p.hopes]);
   const [ed, setEd] = useState<{ staffId: number; d: number; s: number; e: number; had: boolean; parts?: Part[] | null } | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const [bulkMode, setBulkMode] = useState(false);
+  // PC は通常のセルを直接操作。タッチ端末だけはタップ選択を補助する。
+  const [tapMode, setTapMode] = useState(false);
+  const press = useRef<{ pointerId: number; staffId: number; day: number; x: number; y: number; moved: boolean } | null>(null);
+  const suppressClick = useRef(false);
+  const [dragging, setDragging] = useState(false);
   const [bulk, setBulk] = useState<{ staffId: number; days: number[]; anchor: number } | null>(null);
   const [bulkEd, setBulkEd] = useState<{ s: number; e: number } | null>(null);
   const [bulkError, setBulkError] = useState('');
   const clearBulk = () => { setBulk(null); setBulkError(''); };
-  const endBulk = () => { setBulkMode(false); clearBulk(); };
+  const endBulk = () => { setTapMode(false); clearBulk(); };
+  useEffect(() => {
+    if ((!bulk && !bulkError && !tapMode) || bulkEd) return;
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (press.current) suppressClick.current = true;
+        press.current = null; setDragging(false);
+        setBulk(null); setBulkError(''); setTapMode(false);
+      }
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [bulk, bulkEd, bulkError, tapMode]);
   const [view, setView] = useState<View>('month');
   const todayInMonth = p.today.startsWith(`${p.year}-${String(p.month).padStart(2, '0')}-`);
   const todayD = todayInMonth ? Number(p.today.slice(8)) : 1;
@@ -144,27 +161,85 @@ export function ShiftBoard(p: {
     setEd({ staffId, d, s: cur?.s ?? h?.s ?? 600, e: cur?.e ?? h?.e ?? 1020, had: !!cur, parts: cur ? cur.parts ?? null : h?.parts ?? null });
   };
   const selected = (id: number, d: number) => bulk?.staffId === id && bulk.days.includes(d);
+  // 範囲に既存シフトが1つでもあれば範囲全体を選択しない（誤上書き防止）。
+  const rangeOf = (staffId: number, from: number, to: number) => {
+    const r = shiftDragRange({ staffId, day: from }, { staffId, day: to }, nd, (id, day) => !!get(id, day));
+    return r.ok ? r.days : null;
+  };
+  type Gesture = NonNullable<typeof press.current>;
+  const dragTo = (e: React.PointerEvent<HTMLButtonElement>, g: Gesture) => {
+    const cell = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLButtonElement>('button[data-shift-cell]');
+    const staffId = Number(cell?.dataset.shiftStaff), d = Number(cell?.dataset.shiftDay);
+    const range = shiftDragRange({ staffId: g.staffId, day: g.day }, cell ? { staffId, day: d } : null, nd, (id, day) => !!get(id, day));
+    if (!range.ok) {
+      setBulk(null);
+      setBulkError(range.error === 'row' ? '同じスタッフの行の空白日をドラッグしてください。' : '範囲に登録済みのシフトがあります。空いている日だけを選んでください。');
+      return;
+    }
+    setBulkError('');
+    setBulk({ staffId, days: range.days, anchor: g.day });
+  };
+  const beginDrag = (e: React.PointerEvent<HTMLButtonElement>, staffId: number, d: number) => {
+    suppressClick.current = false;
+    if (pending || e.pointerType !== 'mouse' || e.button !== 0 || tapMode || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    press.current = { pointerId: e.pointerId, staffId, day: d, x: e.clientX, y: e.clientY, moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const moveDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const g = press.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+    if (!g.moved && !shiftDragMoved(g.x, g.y, e.clientX, e.clientY)) return;
+    if (!g.moved) setDragging(true);
+    g.moved = true;
+    suppressClick.current = true;
+    dragTo(e, g);
+  };
+  const finishDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const g = press.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+    if (g.moved) { suppressClick.current = true; dragTo(e, g); }
+    press.current = null;
+    setDragging(false);
+  };
+  const cancelDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (press.current?.pointerId !== e.pointerId) return;
+    suppressClick.current = true;
+    press.current = null;
+    setDragging(false);
+    clearBulk();
+  };
   const clickCell = (e: React.MouseEvent<HTMLButtonElement>, staffId: number, d: number) => {
+    // ドラッグ終了時にもクリックが発生するブラウザがあるため、個別編集を開かない。
+    if (suppressClick.current && e.detail !== 0) { suppressClick.current = false; return; }
     if (pending) return;
-    if (!bulkMode && !e.ctrlKey && !e.metaKey && !e.shiftKey) { open(staffId, d); return; }
-    setBulkMode(true);
+    if (!tapMode && !e.ctrlKey && !e.metaKey && !e.shiftKey) { clearBulk(); open(staffId, d); return; }
     setBulkError('');
     if (get(staffId, d)) { setBulkError('登録済みのシフトは一括追加できません。通常の編集で変更してください。'); return; }
     if (bulk && bulk.staffId !== staffId) { setBulkError('同じスタッフの日付を選んでください。別のスタッフを選ぶには選択を解除してください。'); return; }
     if (e.shiftKey && bulk) {
-      const range = days.filter(x => x >= Math.min(bulk.anchor, d) && x <= Math.max(bulk.anchor, d));
-      if (range.some(x => get(staffId, x))) { setBulkError('範囲に登録済みのシフトがあります。空いている日だけを選んでください。'); return; }
+      const range = rangeOf(staffId, bulk.anchor, d);
+      if (!range) { setBulkError('範囲に登録済みのシフトがあります。空いている日だけを選んでください。'); return; }
       setBulk({ ...bulk, days: [...new Set([...bulk.days, ...range])].sort((a, b) => a - b) });
     } else {
       const next = selected(staffId, d) ? bulk!.days.filter(x => x !== d) : [...(bulk?.days ?? []), d].sort((a, b) => a - b);
       setBulk(next.length ? { staffId, days: next, anchor: d } : null);
     }
   };
-  const toggleBulk = () => {
-    if (bulkMode) { endBulk(); return; }
-    setBulkMode(true);
+  const toggleTapMode = () => {
+    if (tapMode) { endBulk(); return; }
+    setTapMode(true);
     if (view === 'day' || (view === 'month' && window.innerWidth < 761)) changeView('week');
   };
+  const cellEvents = (staffId: number, d: number) => ({
+    'data-shift-cell': '',
+    'data-shift-staff': staffId,
+    'data-shift-day': d,
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => beginDrag(e, staffId, d),
+    onPointerMove: moveDrag, onPointerUp: finishDrag, onPointerCancel: cancelDrag, onLostPointerCapture: cancelDrag,
+    onClick: (e: React.MouseEvent<HTMLButtonElement>) => clickCell(e, staffId, d),
+    onDragStart: (e: React.DragEvent<HTMLButtonElement>) => e.preventDefault(),
+    'aria-pressed': tapMode || bulk ? selected(staffId, d) : undefined,
+  });
   const saveBulk = () => {
     if (!bulk || !bulkEd || pending || bulk.days.length < 2 || bulkEd.e <= bulkEd.s) return;
     const { staffId, days: selectedDays } = bulk, { s, e } = bulkEd;
@@ -247,16 +322,16 @@ export function ShiftBoard(p: {
         </span>
       </div>
 
-      <div className="bulk-shift-controls">
-        <button type="button" className={`btn${bulkMode ? ' primary' : ''}`} aria-pressed={bulkMode} disabled={pending} onClick={toggleBulk}>{bulkMode ? '複数選択を終了' : '複数選択'}</button>
-        {bulkMode ? <>
-          <span className="bulk-shift-count" aria-live="polite">{bulk ? `${names[bulk.staffId]}：${bulk.days.length}日選択` : '0日選択'}</span>
-          <button type="button" className="btn" disabled={!bulk || pending} onClick={clearBulk}>選択解除</button>
+      <div className="shift-direct-controls">
+        <button type="button" className={`btn shift-tap-mode${tapMode ? ' primary' : ''}`} aria-pressed={tapMode} disabled={pending} onClick={toggleTapMode}>{tapMode ? 'タップ選択を終了' : '日付をまとめて入力'}</button>
+        {view !== 'day' && <span className="sub shift-direct-hint">空白マスをドラッグしてまとめて入力。クリックで個別編集、Ctrl（⌘）・Shiftでも選択できます。</span>}
+        {(bulk || tapMode || bulkError) && !bulkEd && <div className={`shift-direct-bar${tapMode ? ' shift-tap-active' : ''}${dragging ? ' shift-dragging' : ''}`} role="group" aria-label="選択したシフトの操作">
+          <strong className="bulk-shift-count" aria-live="polite">{bulk ? `${names[bulk.staffId]}：${bulk.days.length}日選択` : tapMode ? '日付をタップしてください' : '選択できません'}</strong>
+          <button type="button" className="btn" disabled={pending} onClick={endBulk}>選択解除</button>
           <button type="button" className="btn primary" disabled={!bulk || bulk.days.length < 2 || pending} onClick={() => { setBulkError(''); setBulkEd({ s: 600, e: 1020 }); }}>まとめて編集</button>
-          <p className="sub">同じスタッフの空いている日を選んでください。PCではCtrl（Macは⌘）で個別選択、Shiftで範囲選択できます。</p>
           {bulk && <p className="sub bulk-shift-dates">選択日：{bulk.days.map(d => `${p.month}/${d}`).join('、')}</p>}
-        </> : <span className="sub">空白のマスを複数選び、同じ勤務時間を一括入力できます。</span>}
-        {bulkError && !bulkEd && <p className="err" role="alert">{bulkError}</p>}
+          {bulkError && <p className="err" role="alert">{bulkError}</p>}
+        </div>}
       </div>
       {view === 'day' && (() => {
         const d = sel, w = wd(d);
@@ -337,7 +412,7 @@ export function ShiftBoard(p: {
               <b className="num">{md(first)}（日）〜 {md(first + 6)}（土）</b>
               <button className="btn" type="button" disabled={first + 7 > nd} onClick={() => setSel(Math.min(nd, first + 7))} aria-label="次の週">›</button>
             </div>
-            <table className="wgrid">
+            <table className="wgrid shift-drag-grid">
               <thead><tr><th className="wn" />
                 {wk.map((d) => <th key={d} className={`${wd(d) === 6 ? 'sat' : wd(d) === 0 ? 'sun' : ''}${inM(d) ? '' : ' out'}`}>
                   {inM(d) ? <button type="button" onClick={() => showDay(d)} aria-label={`${p.month}月${d}日の配置`}><b className="num">{d}</b><small>{WD[wd(d)]}</small></button> : <span><b className="num">{new Date(p.year, p.month - 1, d).getDate()}</b><small>{WD[(wd(d) + 7) % 7]}</small></span>}
@@ -354,7 +429,7 @@ export function ShiftBoard(p: {
                         const sh = get(st.id, d), h = hopes[`${st.id}|${key(d)}`];
                         return (
                           <td key={d} className={`${h ? 'hope' : ''}${mismatch(st.id, d) ? ' mis' : ''}${selected(st.id, d) ? ' bulk-selected' : ''}`}>
-                            <button type="button" onClick={e => clickCell(e, st.id, d)} aria-pressed={bulkMode ? selected(st.id, d) : undefined} aria-label={`${st.name} ${p.month}月${d}日`}>
+                            <button type="button" {...cellEvents(st.id, d)} aria-label={`${st.name} ${p.month}月${d}日`}>
                               {sh ? <span className={`wchip num${isSplit(sh.parts) ? ' split' : ''}`} title={isSplit(sh.parts) ? partsText(sh.parts, '\n') : undefined}><span>{hs(sh.s)}</span><span>{hs(sh.e)}</span></span> : h ? <span className={`whope num${isSplit(h.parts) ? ' split' : ''}`} title={h.parts ? hopeText(h) : undefined}>{hs(h.s)}<br />{hs(h.e)}</span> : null}
                             </button>
                           </td>);
@@ -398,7 +473,7 @@ export function ShiftBoard(p: {
         <div className="only-pc">
           <p className="sub" style={{ margin: '0 0 6px' }}>マスを押して入力。日付を押すと1日の配置を表示</p>
           <div className="grid-wrap" style={{ maxHeight: '70vh' }}>
-            <table className="sgrid mgrid">
+            <table className="sgrid mgrid shift-drag-grid">
               <thead><tr><th className="sc">スタッフ（時給）</th>
                 {days.map((d) => (
                   <th key={d} className={`dh${wd(d) === 6 ? ' sat' : wd(d) === 0 ? ' sun' : ''}`}>
@@ -413,7 +488,7 @@ export function ShiftBoard(p: {
                       const sh = get(st.id, d), h = hopes[`${st.id}|${key(d)}`];
                       return (
                         <td key={d} className={`c${h ? ' hope' : ''}${mismatch(st.id, d) ? ' mis' : ''}${selected(st.id, d) ? ' bulk-selected' : ''}`}>
-                          <button onClick={e => clickCell(e, st.id, d)} aria-pressed={bulkMode ? selected(st.id, d) : undefined} aria-label={`${st.name} ${p.month}月${d}日`}>
+                          <button type="button" {...cellEvents(st.id, d)} aria-label={`${st.name} ${p.month}月${d}日`}>
                             {sh ? <span className={`mchip num${isSplit(sh.parts) ? ' split' : ''}`} title={isSplit(sh.parts) ? partsText(sh.parts, '\n') : undefined}><span>{hs(sh.s)}</span><span>{hs(sh.e)}</span></span> : h ? <span className={`mhope num${isSplit(h.parts) ? ' split' : ''}`} title={h.parts ? hopeText(h) : undefined}>{hs(h.s)}<br />{hs(h.e)}</span> : null}
                           </button>
                         </td>);

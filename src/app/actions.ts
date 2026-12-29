@@ -6,11 +6,12 @@ import {
   hashPin, INITIAL_PIN, isManager, punchCodeOk, currentUser, requireAdmin,
 } from '@/lib/auth';
 import { sql, audit } from '@/lib/db';
-import { recordPunch, resolveWorkDay, decideCorrections, requestCorrections, upsertShift, addEmptyShifts, publishMonth, minWages, replaceDayPunches, listStores, hopePartsReady, LOCK } from '@/lib/data';
+import { recordPunch, resolveWorkDay, decideCorrections, requestCorrections, upsertShift, addEmptyShifts, publishMonth, minWages, replaceDayPunches, addAttendanceBulk, listStores, hopePartsReady, LOCK } from '@/lib/data';
 import { reqLabels } from '@/components/PunchLog';
 import { minWageAt, wageAt, canPunch, type PunchKind } from '@/lib/calc';
 import { cleanParts, type Part } from '@/lib/shift-parts';
 import { validateBulkShift } from '@/lib/shift-bulk';
+import { validateAttendanceBulk, type AttendanceTarget, type AttendanceInput } from '@/lib/attendance-bulk';
 import { previewImport, applyImport, MAX_FILE as MAX_IMPORT_FILE, type ImportPreview } from '@/lib/shift-import-data';
 import { daysInMonth, ymd, jstParts, dateLabel, hm } from '@/lib/time';
 import { importPayslipFiles, assignPayslips, rotateImportSecret, setSlipPin, unlockSlips, lockSlips, resetSlipPin } from '@/lib/payslips';
@@ -567,6 +568,16 @@ export async function editPunchesAction(staffId: number, date: string, items: { 
   const { resolved } = await replaceDayPunches(u.id, Number(staffId), date, sorted, why);
   revalidatePath('/manage/attendance');
   return { ok: true, message: resolved ? `勤怠を直しました（修正申請${resolved}件を承認にしました）` : '勤怠を直しました' };
+}
+
+export async function addAttendanceBulkAction(storeId:number, targets:AttendanceTarget[], input:AttendanceInput):Promise<Result>{
+  const u=await requireManager();
+  const c=validateAttendanceBulk(storeId,targets,input,jstParts());
+  if(!c)return {ok:false,error:'対象日・勤務時間・休憩・理由・実績確認を見直してください。全件未変更です。'};
+  const r=await addAttendanceBulk(u.id,c);
+  if(!r.ok)return r;
+  for(const path of ['/manage/attendance','/manage/attendance/month','/manage/report','/me/punch','/me/calendar'])revalidatePath(path);
+  return {ok:true,message:`${c.targets.length}件の勤怠実績を一括登録しました`};
 }
 
 // ---------- 受発注の報告（管理者だけ） ----------

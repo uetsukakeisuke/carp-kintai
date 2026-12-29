@@ -1479,3 +1479,34 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
 .sgrid td.c.bulk-selected > button, .wgrid td.bulk-selected > button { outline: 2px solid var(--accent); outline-offset: -2px }
 .bulk-selected > button::after { content: "✓"; color: var(--accent); font-weight: 800; font-size: 14px }
 @media (max-width: 760px) { .bulk-shift-controls { gap: 6px } .bulk-shift-controls .btn { min-height: 38px } }
+
+/* シフト表の直接選択: タップ用ボタンはタッチ端末でのみ表示。マウスドラッグ時も文字を選択しない。 */
+.shift-direct-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 7px 0 9px }
+.shift-direct-bar { position: fixed; right: 18px; bottom: 20px; z-index: 25; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; width: max-content; max-width: min(520px, calc(100vw - 36px)); padding: 12px; border: 1px solid var(--accent); border-radius: 10px; background: var(--surface); box-shadow: 0 4px 20px #0003 }
+.shift-direct-bar.shift-dragging { pointer-events: none }
+.shift-direct-bar > p { flex: 1 0 100%; margin: 0 }
+.shift-direct-controls .shift-tap-mode { display: none }
+.shift-drag-grid button[data-shift-cell] { user-select: none; -webkit-user-select: none; -webkit-user-drag: none; cursor: cell }
+@media (max-width: 760px), (pointer: coarse) {
+  .shift-direct-controls .shift-tap-mode { display: inline-flex }
+  .shift-direct-hint { display: none }
+  .shift-direct-controls .btn { min-height: 38px }
+  .shift-direct-bar.shift-tap-active { position: static; flex: 1 0 100%; width: 100%; max-width: 100%; box-shadow: none }
+}
+
+/* 月別勤怠実績の一括新規入力 */
+.bulk-att-cell { all:unset; box-sizing:border-box; display:flex; position:relative; width:100%; height:46px; flex-direction:column; align-items:center; justify-content:center; cursor:pointer; user-select:none }
+.bulk-att-cell:disabled { cursor:not-allowed; opacity:.55 }
+.bulk-att-cell:not(:disabled) { background:color-mix(in srgb,var(--accent) 6%,transparent) }
+.bulk-att-cell.picked { outline:2px solid var(--accent); outline-offset:-2px; background:color-mix(in srgb,var(--accent) 18%,var(--surface)) }
+.bulk-att-mark { position:absolute; right:2px; bottom:1px; font-weight:800; color:var(--accent) }
+.bulk-att-list { max-height:108px; overflow:auto; overflow-wrap:anywhere }
+.bulk-att-modal { max-height:90vh; overflow:auto }
+.bulk-att-modal .formgrid { margin:10px 0 }
+/* PCでは事前に複数選択モードを切り替えず、セルから直接ドラッグする。 */
+.amg-tbl tbody .amg-c { user-select:none }
+@media (pointer:fine) and (min-width:761px) { .bulk-att-touch { display:none } }
+.bulk-att-intro { min-height:38px; display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+@media (pointer:fine) and (min-width:761px) {
+ .bulk-att-floating { position:fixed; z-index:25; bottom:20px; left:50%; transform:translateX(-50%); margin:0; width:min(760px,calc(100vw - 32px)); box-shadow:0 8px 32px #0003 }
+}

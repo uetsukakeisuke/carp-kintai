@@ -1,4 +1,5 @@
 import { requireManager } from '@/lib/auth';
+import { sql } from '@/lib/db';
 import { listStores, listStaff, punchesBetween, publishedShifts, listCorrections } from '@/lib/data';
 import { summarizeDay } from '@/lib/calc';
 import { jstParts, daysInMonth, ymd, weekday } from '@/lib/time';
@@ -19,10 +20,13 @@ export default async function AttendanceMonthPage({ searchParams }: { searchPara
   const from = ymd(y, m, 1), to = ymd(y, m, daysInMonth(y, m));
   const stores = await listStores();
   const store = stores.find((s) => s.id === Number(sp.store)) ?? stores[0];
-  const [staffAll, punches, shifts, pending, tasks, found] = await Promise.all([
+  const currentMonth=ym===now.date.slice(0,7);
+  const [staffAll, punches, shifts, pending, tasks, found, blocked, slips] = await Promise.all([
     listStaff({ includeInactive: true }), punchesBetween(from, to), publishedShifts(from, to, { storeId: store?.id }),
     listCorrections({ status: 'pending' }), store ? tasksOfStore(store.id, from, to) : Promise.resolve([]),
     anomaliesFor(store?.id ?? null, from, to),
+    currentMonth ? sql<{staff_id:number; work_date:string}[]>`select staff_id, work_date from punches where work_date between ${from} and ${to} union select staff_id, work_date from correction_requests where work_date between ${from} and ${to}` : Promise.resolve([]),
+    currentMonth ? sql`select id from payslips where work_year=${y} and work_month=${m} limit 1` : Promise.resolve([]),
   ]);
   // この店のスタッフ＋この店で打刻した人（ほかの店の人の応援も入れる）
   const inStore = (p: { store_id: number | null; staff_id: number }) => p.store_id === store?.id || (p.store_id === null && staffAll.find((s) => s.id === p.staff_id)?.store_id === store?.id);
@@ -61,7 +65,7 @@ export default async function AttendanceMonthPage({ searchParams }: { searchPara
     <>
       <AttendanceTabs active="month" store={store?.id} />
       <Findings items={found} storeId={store?.id} title={`${m}月の勤怠の自動チェック`} />
-      <MonthGrid ym={ym} stores={stores.map((s) => ({ id: s.id, name: s.name }))} storeId={store?.id ?? 0} days={days} rows={rows} today={now.date} />
+      <MonthGrid key={`${store?.id}-${ym}`} bulkAllowed={!!store && currentMonth && !slips.length} blocked={blocked.map(x=>`${x.staff_id}|${x.work_date}`)} nowMinute={now.minute} ym={ym} stores={stores.map((s) => ({ id: s.id, name: s.name }))} storeId={store?.id ?? 0} days={days} rows={rows} today={now.date} />
     </>
   );
 }

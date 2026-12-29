@@ -4,6 +4,7 @@ import { sql, audit } from './db';
 import { nextKinds, autoBreakDay, decideWorkDay, type Punch, type PunchKind, type WageRate } from './calc';
 import { addDays, DAY_BOUNDARY_MIN, jstParts, ymd, daysInMonth } from './time';
 import { cleanParts, type Part } from './shift-parts';
+import { attendancePunches, type ValidBulkAttendance } from './attendance-bulk';
 import type { BulkShift } from './shift-bulk';
 
 export interface Store { id: number; name: string; sort: number; active: boolean; budget_weekday: number; budget_friday: number; budget_weekend: number }
@@ -106,6 +107,7 @@ export async function listCorrections(opts: { status?: string; staffId?: number 
  */
 export async function requestCorrections(staffId: number, date: string, items: { kind: PunchKind; minute: number }[], reason: string): Promise<void> {
   await sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(${LOCK.punch}, ${staffId})`;
     await tx`delete from correction_requests where staff_id = ${staffId} and work_date = ${date} and status = 'pending' and kind = any(${items.map((x) => x.kind)}::text[])`;
     await tx`insert into correction_requests (staff_id, work_date, kind, minute, reason)
       select ${staffId}, ${date}, u.kind, u.minute, ${reason} from unnest(${items.map((x) => x.kind)}::text[], ${items.map((x) => x.minute)}::int[]) as u(kind, minute)`;
@@ -338,6 +340,40 @@ export async function replaceDayPunches(actorId: number, staffId: number, date: 
     returning c.id`;
   await audit(actorId, 'punches_edited', { staffId, date, reason, before: before.map((p) => [p.kind, p.minute]), after: items.map((i) => [i.kind, i.minute]), resolvedRequests: resolved.map((r) => Number(r.id)) });
   return { resolved: resolved.length };
+}
+
+/** 対象日が本当に空いている場合のみ全件まとめて新規登録。既存の申請・取消履歴も保護。 */
+export async function addAttendanceBulk(actorId:number, c:ValidBulkAttendance):Promise<{ok:true}|{ok:false;error:string}>{
+  return sql.begin(async tx=>{
+    const ids=[...new Set(c.targets.map(t=>t.staffId))].sort((a,b)=>a-b);
+    for(const id of ids)await tx`select pg_advisory_xact_lock(${LOCK.punch}, ${id})`;
+    const [store]=await tx`select id from stores where id=${c.storeId} and active`;
+    const staff=await tx`select id from staff where id=any(${ids}::int[]) and store_id=${c.storeId} and active for update`;
+    if(!store||staff.length!==ids.length)return {ok:false,error:'所属店舗・スタッフの登録状態が変わりました。全件未変更です。'};
+    const now=jstParts(),[year,month]=now.date.split('-').map(Number);
+    if(c.targets.some(t=>t.date.slice(0,7)!==now.date.slice(0,7)||t.date>=now.date))return {ok:false,error:'対象月または日付が変わりました。全件未変更です。'};
+    const slips=await tx`select id from payslips where work_year=${year} and work_month=${month} limit 1`;
+    if(slips.length)return {ok:false,error:'給与明細が登録済みの月です。一括登録できません。全件未変更です。'};
+    const values:{staffId:number;date:string;punches:Punch[]}[]=[];
+    for(const t of c.targets){
+      const history=await tx`select 1 from punches where staff_id=${t.staffId} and work_date=${t.date}
+        union all select 1 from correction_requests where staff_id=${t.staffId} and work_date=${t.date} limit 1`;
+      if(history.length)return {ok:false,error:`${t.date} に既存の打刻または修正申請があります。全件未変更です。画面を更新してください。`};
+      const p=attendancePunches(t.date,c.input);
+      if(!p)return {ok:false,error:'勤務時間・休憩が正しくありません。全件未変更です。'};
+      if(c.input.end>=1440&&addDays(t.date,1)===now.date&&c.input.end-1440>now.minute)return{ok:false,error:'まだ退勤時刻に達していません。全件未変更です。'};
+      const prev=addDays(t.date,-1), next=addDays(t.date,1);
+      const adjacent=await tx`select id from punches where staff_id=${t.staffId} and not voided and
+        ((work_date=${prev} and minute>=${1440+c.input.start}) or (work_date=${next} and minute<=${c.input.end-1440})) limit 1`;
+      if(adjacent.length||(c.input.end-1440>=c.input.start&&c.targets.some(x=>x.staffId===t.staffId&&x.date===next)))
+        return {ok:false,error:'日付をまたぐ勤務時間が重複しています。全件未変更です。'};
+      values.push({...t,punches:p});
+    }
+    for(const t of values)for(const p of t.punches)await tx`insert into punches (staff_id,store_id,work_date,kind,minute,via,correction_reason)
+      values(${t.staffId},${c.storeId},${t.date},${p.kind},${p.minute},'admin',${c.input.reason})`;
+    await tx`insert into audit_log(actor_id,action,detail) values(${actorId},'attendance_bulk_add',${tx.json({storeId:c.storeId,reason:c.input.reason,breakMode:c.input.breakMode,targets:values.map(t=>({staffId:t.staffId,date:t.date,punches:t.punches.map(p=>({kind:p.kind,minute:p.minute}))}))})})`;
+    return {ok:true};
+  });
 }
 
 // ---------------- いま出勤している人（全員が見られる） ----------------
