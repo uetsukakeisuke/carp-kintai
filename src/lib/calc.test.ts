@@ -116,8 +116,8 @@ describe('給与報告の行', () => {
     ];
     const { rows, warnings } = buildReportRows({ staff, days });
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatchObject({ hourly: 1150, days: 1, regularMin: 300, transport: 300, commuteMeans: '電車' });
-    expect(rows[1]).toMatchObject({ hourly: 1180, days: 1, regularMin: 480, overtimeMin: 90, transport: 300, commuteMeans: '電車' });
+    expect(rows[0]).toMatchObject({ staffId: 1, hourly: 1150, days: 1, regularMin: 300, transport: 300, commuteMeans: '電車' });
+    expect(rows[1]).toMatchObject({ staffId: 1, hourly: 1180, days: 1, regularMin: 480, overtimeMin: 90, transport: 300, commuteMeans: '電車' });
     expect(warnings).toEqual([{ staffId: 1, name: '佐藤 美咲', date: '2026-11-21' }]);
     expect(reportGross(rows[0])).toBe(5750 + 300);
     expect(reportGross(rows[1])).toBe(9440 + Math.round(1475 * 1.5) + 300);

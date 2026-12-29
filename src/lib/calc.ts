@@ -201,6 +201,7 @@ export function planCost(shift: { start: number; end: number; parts?: [number, n
 }
 
 export interface ReportRow {
+  staffId: number; // 同姓同名・分割時給の行でも本人を一意に照合する
   store: string; name: string; employment: string; days: number;
   regularMin: number; overtimeMin: number; hourly: number;
   commuteMeans: string | null; transport: number;
@@ -234,7 +235,7 @@ export function buildReportRows(input: {
     // 通勤手当はフォームの式で「日額×その行の出勤日数」になるので、時給ごとに分けたどの行にも日額を入れる
     for (const [hourly, g] of groups) {
       rows.push({
-        store: st.store, name: st.name, employment: st.employment, days: g.days,
+        staffId: st.id, store: st.store, name: st.name, employment: st.employment, days: g.days,
         regularMin: g.reg, overtimeMin: g.ot, hourly,
         commuteMeans: st.transport ? st.commuteMeans ?? '電車' : null,
         transport: st.transport,

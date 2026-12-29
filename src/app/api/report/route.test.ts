@@ -1,5 +1,6 @@
 import {describe,it,expect,vi} from 'vitest';
-vi.mock('@/lib/auth',()=>({currentUser:async()=>({id:1,role:'admin'}),isManager:()=>true}));
+const auth=vi.hoisted(()=>({role:'admin'}));
+vi.mock('@/lib/auth',()=>({currentUser:async()=>({id:1,role:auth.role}),isManager:()=>true}));
 vi.mock('@/lib/db',()=>({audit:vi.fn()}));
 const mock=vi.hoisted(()=>({reportBundle:vi.fn(),build:vi.fn()}));
 vi.mock('@/lib/report',()=>({reportBundle:mock.reportBundle,buildReportXlsx:mock.build}));
@@ -18,5 +19,15 @@ describe('expense report export guard',()=>{
   mock.build.mockResolvedValueOnce(new Uint8Array());
   expect((await GET(request())).status).toBe(200);
   expect(mock.build).toHaveBeenCalledTimes(1);
+ });
+ it('manager cannot include staff expense data',async()=>{
+  auth.role='manager';
+  mock.reportBundle.mockResolvedValueOnce({rows:[],header:{},sheets:[],names:{file:'test.xlsx'}});
+  mock.build.mockResolvedValueOnce(new Uint8Array());
+  try {
+   expect((await GET(request())).status).toBe(200);
+   expect(mock.reportBundle).toHaveBeenLastCalledWith(2026,12,false);
+   expect(mock.build).toHaveBeenLastCalledWith([],{},[],undefined);
+  } finally {auth.role='admin';}
  });
 });
