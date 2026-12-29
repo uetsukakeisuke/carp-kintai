@@ -8,6 +8,7 @@ import { formNames, reportSheets, type SheetCells } from './expenses';
 import { monthData } from './expenses-data';
 import { approvedClaims, claimsReady, legacyConflicts, lateClaimConflicts } from './staff-expenses-data';
 import { addStaffExpenseSheet } from './staff-expense-xlsx';
+import { allocatePayrollExpenses, addPayrollExpenseColumn } from './payroll-expense-xlsx';
 import type { Claim } from './staff-expenses';
 import { sql } from './db';
 import { listStaff, listStores, punchesBetween, ratesFor } from './data';
@@ -74,7 +75,11 @@ export async function buildReportXlsx(rows: ReportRow[], header: { m: number; la
   // 現金経費精算・旅費精算
   for (const sh of sheets) await writeCells(zip, PARTS[sh.kind], sh.cells);
 
-  if (staffExpenses) await addStaffExpenseSheet(zip,staffExpenses.month,staffExpenses.claims);
+  if (staffExpenses) {
+    const allocation = allocatePayrollExpenses(rows, staffExpenses.month, staffExpenses.claims);
+    await addPayrollExpenseColumn(zip, allocation, FIRST_ROW, LAST_ROW);
+    await addStaffExpenseSheet(zip, staffExpenses.month, staffExpenses.claims, allocation);
+  }
   await recalcOnLoad(zip);
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
@@ -95,6 +100,6 @@ export async function reportBundle(year: number, month: number, withExpenses: bo
   const staffExpenses = ready ? {month:ym,claims} : undefined;
   const sheets: SheetCells[] = reportSheets(ym, exp?.month ?? null, exp?.items ?? [], exp?.travel ?? null);
   tplHash ??= createHash('sha256').update(await readFile(join(process.cwd(), TEMPLATE))).digest('hex').slice(0, 12);
-  const hash = createHash('sha256').update(JSON.stringify({ tplHash, rows, header, sheets, staffExpenses })).digest('hex').slice(0, 24);
+  const hash = createHash('sha256').update(JSON.stringify({ tplHash, reportFormat: 2, rows, header, sheets, staffExpenses })).digest('hex').slice(0, 24);
   return { ym, rows, header, warnings, sheets, staffExpenses, names: formNames(ym, header.payD), hash };
 }
