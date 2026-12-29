@@ -1,3 +1,6 @@
+import { dayReports, snapshotOf } from '@/lib/workday-report';
+import { punchesBetween, publishedShifts } from '@/lib/data';
+import { shiftDeviation } from '@/lib/shift-deviation';
 import Link from '@/components/IntentLink';
 import { headers } from 'next/headers';
 import { requireManager } from '@/lib/auth';
@@ -29,16 +32,33 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
   const ym = /^\d{4}-\d{2}$/.test(sp.ym ?? '') ? sp.ym! : now.slice(0, 7);
   const [y, m] = ym.split('-').map(Number);
   const expensesReady=admin&&await claimsReady();
-  const [{ rows, warnings, header }, [{ report_email }], exp, sync, claims, found] = await Promise.all([
+  const [{ rows, warnings, header }, [{ report_email }], exp, sync, claims, found, reportRows, reportPunches, reportPlans] = await Promise.all([
     reportData(y, m),
     sql<{ report_email: string }[]>`select report_email from settings where id = 1`,
     admin ? monthData(ym) : Promise.resolve(null),
     admin ? formSync().catch(() => null) : Promise.resolve(null),
     expensesReady ? approvedClaims(ym) : Promise.resolve([]),
     anomaliesFor(null, `${ym}-01`, `${ym}-${String(daysInMonth(y, m)).padStart(2, '0')}`),
+    dayReports(`${ym}-01`,`${ym}-${String(daysInMonth(y,m)).padStart(2,'0')}`),
+    punchesBetween(`${ym}-01`,`${ym}-${String(daysInMonth(y,m)).padStart(2,'0')}`),
+    publishedShifts(`${ym}-01`,`${ym}-${String(daysInMonth(y,m)).padStart(2,'0')}`),
   ]);
   // 給与計算の前に見るもの：8時間超と、直す必要のあるもの・確認するもの（参考は除く）
+  const days = new Map<string,typeof reportPunches>();
+  for(const p of reportPunches) {
+    const key=`${p.staff_id}|${p.work_date}`;
+    (days.get(key) ?? days.set(key,[]).get(key)!).push(p);
+  }
+  const reportDue = [...days.values()].flatMap(ps=>{
+    const {staff_id,work_date}=ps[0];
+    const plan=reportPlans.find(s=>s.staff_id===staff_id&&s.work_date===work_date);
+    const d=shiftDeviation(ps,work_date,plan?{start:plan.start_min,end:plan.end_min,parts:plan.parts}:null);
+    if(d.report==='none')return [];
+    const r=reportRows?.find(r=>r.staff_id===staff_id&&r.work_date===work_date&&r.punch_snapshot===snapshotOf(ps));
+    return r?.status==='reviewed'?[]:[{staff_id,work_date,status:r?.status==='submitted'?'確認待ち':d.report==='possible'?'休憩・退勤確認':'未提出'}];
+  });
   const over8 = found.filter((f) => f.code === 'over8');
+  const provisional = found.filter(f => f.code === 'auto');
   const check = found.filter((f) => f.level !== 'info');
   const shift = (k: string, n: number) => { const [yy, mm] = k.split('-').map(Number); const t = yy * 12 + (mm - 1) + n; return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`; };
   const cur = now.slice(0, 7);
@@ -69,6 +89,9 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
         </div>
       </div>
 
+      {reportDue.length>0 && <div className="banner bad" role="alert"><span><b>超過勤務報告・確認が必要な日が{reportDue.length}件あります。</b>　給与を確定する前に本人の実績と報告内容を確認してください（実際の勤務・給与を削るものではありません）。
+        {reportDue.slice(0,15).map((r,i)=><span key={i}> <Link href={`/manage/attendance?d=${r.work_date}`}>{dateLabel(r.work_date)}・{r.status}</Link></span>)}</span></div>}
+      {provisional.length > 0 && <div className="banner bad" role="alert"><span><b>仮の自動退勤が{provisional.length}日分未確認です。給与確定前に確認してください。</b>　実際の退勤・休憩を本人に確認して勤怠実績を修正してください（8時間超も記録・集計します）。</span></div>}
       {over8.length > 0 && (
         <div className="banner warn"><span><b>8時間を超えて勤務した日が{over8.length}件あります（12/17〜）。</b>　給与計算の前に確認してください（8時間を超えた分は残業時間に入っています）：
           {over8.slice(0, 10).map((f, i) => <span key={i}>{i ? '、' : ''}<Link href={`/manage/attendance?d=${f.date}`}>{f.name} {dateLabel(f.date)}（{f.text.replace(/^実働 /, '').replace(/（.*$/, '')}）</Link></span>)}{over8.length > 10 ? ` ほか${over8.length - 10}件` : ''}</span></div>

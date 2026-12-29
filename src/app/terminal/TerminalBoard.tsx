@@ -2,13 +2,15 @@
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { terminalStateAction, terminalPunchAction, disableTerminalAction, checkPunchCodeAction } from '@/app/actions';
-import { nextKinds, lastKind, shownPunches, autoBreakDay, type PunchKind } from '@/lib/calc';
+import { allowedActualPunches } from '@/lib/work-rules';
+import { lastKind, shownPunches, autoBreakDay, type PunchKind } from '@/lib/calc';
 import { Keypad } from '@/components/Keypad';
 import { Clock } from '@/components/Clock';
 import { PunchButtons } from '@/components/PunchButtons';
 import { PunchLog, STATE_LABEL, PUNCH_LABEL } from '@/components/PunchLog';
 import { useToast } from '@/components/Toast';
 import { call } from '@/lib/call';
+import type { FacePunchResult } from '@/lib/punch-photo';
 import { FaceStep } from '@/components/FaceStep';
 import { loadFace } from '@/lib/face-client';
 import { FacePass } from './FacePass';
@@ -16,7 +18,7 @@ import { FacePass } from './FacePass';
 const hm = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;
 type Row = { id: number; name: string; date: string; state: string; plan: { start: number; end: number } | null; punches: { kind: PunchKind; minute: number }[] };
 
-export function TerminalBoard({ storeName, rows, managers }: { storeName: string; rows: Row[]; managers: { id: number; name: string }[] }) {
+export function TerminalBoard({ storeName, rows, managers, photosEnabled = false }: { photosEnabled?:boolean; storeName: string; rows: Row[]; managers: { id: number; name: string }[] }) {
   const router = useRouter();
   const [sel, setSel] = useState<Row | null>(null);
   const [pin, setPin] = useState('');
@@ -60,7 +62,7 @@ export function TerminalBoard({ storeName, rows, managers }: { storeName: string
     if (!r.ok) { setErr(r.error); setPin(''); return; }
     setFaceKind(codeKind); setCodeKind(null);
   });
-  const doPunch = (k: PunchKind, f: { r: string; dist?: number }) => start(async () => {
+  const doPunch = (k: PunchKind, f: FacePunchResult) => start(async () => {
     const r = await call(() => terminalPunchAction(sel!.id, pin, k, f));
     const name = sel!.name;
     close();
@@ -79,7 +81,7 @@ export function TerminalBoard({ storeName, rows, managers }: { storeName: string
         <a href="#" onClick={(e) => { e.preventDefault(); changeMode('name'); }} aria-current={mode === 'name' ? 'page' : undefined}>名前を選ぶ</a>
       </div>
       <Clock />
-      {mode === 'face' && <FacePass rows={faceRows} onPunched={() => router.refresh()} onNameMode={() => changeMode('name')} />}
+      {mode === 'face' && <FacePass photosEnabled={photosEnabled} rows={faceRows} onPunched={() => router.refresh()} onNameMode={() => changeMode('name')} />}
       {mode === 'name' && <>
       <p className="sub" style={{ textAlign: 'center', marginTop: 0 }}>自分の名前を押して打刻してください（退勤以外は打刻コード4桁が必要です）。</p>
       <div className="termgrid">
@@ -106,12 +108,12 @@ export function TerminalBoard({ storeName, rows, managers }: { storeName: string
             ) : faceKind ? (
               <>
                 {pending ? <p className="sub" style={{ textAlign: 'center' }}>記録しています…</p>
-                  : <FaceStep staffId={sel.id} onResult={(f) => doPunch(faceKind, f)} />}
+                  : <FaceStep photosEnabled={photosEnabled} staffId={sel.id} onResult={(f) => doPunch(faceKind, f)} />}
               </>
             ) : (
               <>
                 <p className="meta">{sel.plan ? `今日のシフト ${hm(sel.plan.start)}〜${hm(sel.plan.end)}` : '今日のシフトはありません'}</p>
-                <PunchButtons breaks={!autoBreakDay(day)} allowed={nextKinds(punches, day)} reClockIn={lastKind(shownPunches(punches, day)) === 'out'} disabled={pending} onPunch={punch} />
+                <PunchButtons breaks={!autoBreakDay(day)} allowed={allowedActualPunches(punches, day)} reClockIn={lastKind(shownPunches(punches, day)) === 'out'} disabled={pending} onPunch={punch} />
                 {punches.length > 0 && <div className="todaylog" style={{ marginTop: 12 }}><PunchLog punches={shownPunches(punches, day)} /></div>}
               </>
             )}

@@ -1,6 +1,7 @@
 // 勤怠の自動チェック：打刻の押し忘れや不自然な勤怠を、決まったルールと「その人のいつもの時間」から見つける。
 // 人の目で見ていたものを機械で拾い、確認が必要なものだけを出す（給与計算の前に見る）。
 import { summarizeDay, autoBreakDay, type PunchKind } from './calc';
+import { isProvisionalOut } from './work-rules';
 import { needsFaceReview, faceEventText } from './punch-face-detail';
 
 /** 8時間を超えた勤務の警告は、この日から（アプリで打刻を始めた日） */
@@ -18,7 +19,7 @@ const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); retu
 export const CODE_LABEL: Record<string, string> = {
   missing: '退勤の押し忘れ', open_break: '休憩の戻り忘れ', over8: '8時間超', break_short: '休憩が足りない', short: '短すぎる勤務',
   long: '長すぎる勤務', late_night: '深夜・早朝の打刻', no_shift: 'シフトなしで勤務', absent: 'シフトあり・打刻なし',
-  far_in: 'シフトと大きくずれた出勤', far_out: 'シフトと大きくずれた退勤', double: '同じ打刻が続けて', auto: '自動退勤のまま',
+  far_in: 'シフトと大きくずれた出勤', far_out: 'シフトと大きくずれた退勤', double: '同じ打刻が続けて', auto: '仮退勤・実績未確認',
   face: '顔照合の要確認', unusual: 'いつもと違う時間',
 };
 
@@ -79,7 +80,7 @@ export function findAnomalies(opts: { punches: P[]; shifts: S[]; history?: P[]; 
     for (let i = 1; i < list.length; i++) {
       if (list[i].kind === list[i - 1].kind && list[i].minute - list[i - 1].minute <= 3) { add(sid, date, 'info', 'double', `同じ打刻（${hm(list[i].minute)}）が続けて押されています`); break; }
     }
-    if (list.some((p) => p.via === 'auto' && p.original_minute == null)) add(sid, date, 'warn', 'auto', '8時間で自動退勤したままです（本当の退勤時刻を入れてください）');
+    if (list.some(isProvisionalOut)) add(sid, date, 'bad', 'auto', `仮退勤 ${list.filter(isProvisionalOut).map(p => hm(p.minute)).join('・')}：実際の退勤時刻・休憩を本人に確認し、給与計算前に修正・確認してください`);
     const faceChecks=list.filter(p=>needsFaceReview(p.face));
     if(faceChecks.length) add(sid,date,'info','face',faceChecks.map(faceEventText).join('・'));
     const u = usual.get(sid);

@@ -1,9 +1,13 @@
+import { dayReports, snapshotOf } from '@/lib/workday-report';
+import { shiftDeviation, deviationText } from '@/lib/shift-deviation';
+import { WorkdayReportForm } from '@/components/WorkdayReportForm';
 import Link from '@/components/IntentLink';
 import { requireUser } from '@/lib/auth';
 import { punchesBetween, publishedShifts, listCorrections } from '@/lib/data';
 import { summarizeDay, shownPunches, autoBreakDay, enteredBreak, planCost, type PunchKind } from '@/lib/calc';
 import { jstParts, daysInMonth, ymd, weekday, WD, hm, hshort, dateLabel, hoursLabel, addDays } from '@/lib/time';
 import { PunchLog, STATE_LABEL, reqLabels } from '@/components/PunchLog';
+import { isProvisionalOut } from '@/lib/work-rules';
 import { CorrectionForm } from './CorrectionForm';
 import { TaskList } from '@/components/TaskList';
 import { tasksOfStore, storeOf, toItem } from '@/lib/tasks';
@@ -23,7 +27,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const nd = daysInMonth(y, m), from = ymd(y, m, 1), to = ymd(y, m, nd);
   const sel = sp.d && sp.d.startsWith(ym) ? sp.d : now.date.startsWith(ym) ? now.date : from;
   const storeId = u.store_id ?? (await storeOf(u.id));
-  const [punches, shifts, reqs, tasks, ledger, crew, slots, storeShifts, [period]] = await Promise.all([
+  const [punches, shifts, reqs, tasks, ledger, crew, slots, storeShifts, [period], reports] = await Promise.all([
     punchesBetween(from, to, u.id), publishedShifts(from, to, { staffId: u.id }), listCorrections({ staffId: u.id }),
     storeId ? tasksOfStore(storeId, from, to) : Promise.resolve([]), ledgerBrief(),
     // 選んだ日に出勤する人（みんなのシフトと同じ内容。時給などは出さない）
@@ -33,6 +37,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     storeId ? listSlots(storeId, from, to) : Promise.resolve([]),
     storeId ? publishedShifts(from, to, { storeId }) : Promise.resolve([]),
     sql<{ status: string }[]>`select status from shift_periods where store_id = ${storeId ?? 0} and year = ${y} and month = ${m}`,
+    dayReports(from,to,u.id),
   ]);
   const published = !!period && period.status !== 'draft'; // 公開前は希望の段階なので「空き」は出さない
   // 勤務枠：その日の枠と、公開されたシフトで数えた人数
@@ -62,6 +67,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     if (s.state === 'done') badge = <span className="cs ok">出勤済</span>;
     else if (s.state === 'working' || s.state === 'break') badge = <span className="cs now">{s.state === 'break' ? '休憩中' : '勤務中'}</span>;
     else if (s.state === 'missing' || s.state === 'absent') { badge = <span className="cs bad">{s.state === 'missing' ? '退勤なし' : '未出勤'}</span>; issues++; }
+    if (ps.some(isProvisionalOut)) { badge = <span className="cs bad">仮退勤</span>; if (s.state !== 'missing' && s.state !== 'absent') issues++; }
+    const deviation = shiftDeviation(ps,k,sh?{start:sh.start_min,end:sh.end_min,parts:sh.parts}:null,k===now.date?now.minute:undefined);
+    if(deviation.report!=='none' && !reports?.some(r=>r.work_date===k && r.punch_snapshot===snapshotOf(ps))) { badge=<span className="cs bad">報告要確認</span>; if(s.state!=='missing' && s.state!=='absent' && !ps.some(isProvisionalOut)) issues++; }
+    else if(deviation.reason!=='none' && !ps.some(isProvisionalOut)) badge=<span className="cs bad">シフト外</span>;
     const cls = ['cc', w === 0 ? 'sun' : w === 6 ? 'sat' : '', k === now.date ? 'today' : '', k === sel ? 'sel' : '', sh ? 'has' : ''].filter(Boolean).join(' ');
     cells.push(
       <Link key={k} className={cls} href={`/me/calendar?ym=${ym}&d=${k}`} scroll={false} aria-label={`${m}月${d}日${sh ? ' シフトあり' : ''}`}>
@@ -88,6 +97,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const sh = shifts.find((s) => s.work_date === sel);
   const ps = punches.filter((p) => p.work_date === sel);
   const s = summarizeDay(ps, { date: sel, isPast: sel < now.date, now: sel === now.date ? now.minute : null, plan: sh ? { start: sh.start_min, end: sh.end_min } : null });
+  const deviation = shiftDeviation(ps,sel,sh?{start:sh.start_min,end:sh.end_min,parts:sh.parts}:null,sel===now.date?now.minute:undefined);
+  const snapshot = snapshotOf(ps);
+  const report = reports?.find(r=>r.work_date===sel && r.punch_snapshot===snapshot);
   const myReqs = reqs.filter((r) => r.work_date === sel);
   const KIND_ORDER: PunchKind[] = ['in', 'break_start', 'break_end', 'out'];
   // 今日からあとの日は、受発注の入荷・出荷の予定も出す
@@ -125,13 +137,17 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           : `${hm(sh.start_min)}〜${hm(sh.end_min)}`) : 'なし'}</span></div>
         <div className="cdrow"><span className="sub">打刻</span><span><PunchLog punches={shownPunches(ps, sel)} /></span></div>
         {s.firstIn !== null && <div className="cdrow"><span className="sub">実働</span><span className="num">{hoursLabel(s.workMin)}{s.breakMin ? `（休憩 ${s.breakMin}分${s.breakAuto ? '・自動' : ''}）` : autoBreakDay(sel) && !s.breakAuto ? '（休憩なし）' : ''}</span></div>}
+        {deviation.reason!=='none' && <div className="banner bad"><span><b>{deviationText(deviation)}</b>　シフト内 {hoursLabel(deviation.insideMin)}・シフト外 {hoursLabel(deviation.outsideMin)}{deviation.uncertain?'（参考）':''}。実際の勤務 {hoursLabel(deviation.actualMin)} は削りません。</span></div>}
+        {deviation.report!=='none' && <div className="banner bad"><span><b>{deviation.report==='required'?'実働8時間超・勤務報告書が必要':'8時間超の可能性・実際の退勤と休憩を確認'}</b>　{report?report.status==='reviewed'?'確認済み':'提出済み・管理者確認待ち':!reports?'報告書の保存設定が未完了です。管理者へ連絡してください。':!s.complete||deviation.provisional?'実際の退勤時刻を確認してください。':autoBreakDay(sel)&&enteredBreak(ps)===null?'実際の休憩時間を下の打刻修正から申請し、承認後に報告書を提出してください。':'以下から報告書を提出してください。'}</span></div>}
+        {deviation.report==='required' && reports && !report && s.complete && !deviation.provisional && (!autoBreakDay(sel)||enteredBreak(ps)!==null) && <WorkdayReportForm date={sel} snapshot={snapshot} breakMin={s.breakMin}/>}
+        {ps.some(isProvisionalOut) && <div className="banner bad"><span><b>仮退勤・実績未確認：</b>{ps.filter(isProvisionalOut).map(p => hm(p.minute)).join('・')}。実際の退勤と休憩を確認してください。8時間超の勤務も正確に申告してください。複数回勤務した日は店長にどの打刻を直すか伝えてください。</span></div>}
         {(['pending', 'approved', 'rejected'] as const).map((st) => {
           const qs = myReqs.filter((q) => q.status === st).sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
           return qs.length ? <div key={st} className={`reqst q-${st}`}>{reqLabels(qs, sel).map(([a, b]) => `${a} ${b}`).join('・')} に修正 ・ {st === 'pending' ? '承認待ち' : st === 'approved' ? '承認されました' : '却下されました'}</div> : null;
         })}
         {sel <= now.date && (s.firstIn !== null || sh) && (
           <CorrectionForm key={sel} autoBreakOn={autoBreakDay(sel)} breakNow={enteredBreak(ps)} date={sel} current={(['in', 'break_start', 'break_end', 'out'] as PunchKind[]).map((k) => ({ kind: k, minute: ps.find((p) => p.kind === k)?.minute ?? null }))}
-            suggested={s.state === 'done' && autoBreakDay(sel) ? [] : s.state === 'missing' ? 'out' : s.firstIn === null && sel < now.date ? ['in', 'out'] : 'in'} planStart={sh?.start_min ?? null} planEnd={sh?.end_min ?? null} />
+            shiftOutside={deviation.reason!=='none' && !!sh && s.segments.length <= 1} suggested={ps.some(isProvisionalOut) && s.segments.length === 1 ? 'out' : s.state === 'done' && autoBreakDay(sel) ? [] : s.state === 'missing' ? 'out' : s.firstIn === null && sel < now.date ? ['in', 'out'] : 'in'} planStart={sh?.start_min ?? null} planEnd={sh?.end_min ?? null} />
         )}
         <div className="cdday">
           <div className="brief-h"><b>この日の予定</b></div>

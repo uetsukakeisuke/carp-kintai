@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
+import { purgeExpiredPunchPhotos } from '@/lib/punch-photo-data';
 import { sendNow, notifyReady } from '@/lib/notify';
 import { hopeNoticeDay } from '@/lib/hope-notice';
 import { jstParts, dateLabel } from '@/lib/time';
@@ -13,7 +14,10 @@ export const maxDuration = 60;
 export async function GET(req: Request) {
   const secret = process.env.CRON_SECRET;
   if (secret && req.headers.get('authorization') !== `Bearer ${secret}`) return NextResponse.json({ ok: false }, { status: 401 });
-  if (!(await notifyReady())) return NextResponse.json({ ok: true, skipped: 'not ready' });
+  // Cleanup independently of notification configuration, only on an authenticated cron.
+  let photoPurgeOk: boolean | null = null;
+  if(secret) { try { await purgeExpiredPunchPhotos(); photoPurgeOk = true; } catch { photoPurgeOk = false; console.error("[punch-photo] 期限切れ写真の削除に失敗"); } }
+  if (!(await notifyReady())) return NextResponse.json({ ok: true, skipped: 'not ready', photoPurgeOk });
   const today = jstParts().date;
   const [cy, cm, cd] = today.split('-').map(Number);
   const y = cm === 12 ? cy + 1 : cy, m = cm === 12 ? 1 : cm + 1;
@@ -42,5 +46,5 @@ export async function GET(req: Request) {
     });
     sent.push({ store: st.id, kind, ...r });
   }
-  return NextResponse.json({ ok: true, today, sent });
+  return NextResponse.json({ ok: true, today, sent, photoPurgeOk });
 }

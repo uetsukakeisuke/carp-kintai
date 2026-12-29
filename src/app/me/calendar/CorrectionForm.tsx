@@ -16,9 +16,9 @@ const BREAKS: number[] = []; for (let b = 0; b <= 180; b += 5) BREAKS.push(b);
 const r5 = (x: number) => Math.min(1799, Math.max(300, x));
 
 /** 出勤・休憩開始・休憩終了・退勤を1回の申請でまとめて直す。直す打刻にチェックを入れて時刻を選ぶ */
-export function CorrectionForm({ autoBreakOn, breakNow, date, current, suggested, planStart, planEnd }: {
+export function CorrectionForm({ autoBreakOn, breakNow, date, current, suggested, planStart, planEnd, shiftOutside = false }: {
   autoBreakOn: boolean; breakNow: number | null; // 休憩を自動で引く日か／いま入っている休憩（分。null は自動）
-  date: string; current: { kind: PunchKind; minute: number | null }[]; suggested: PunchKind | PunchKind[]; planStart: number | null; planEnd: number | null;
+  date: string; current: { kind: PunchKind; minute: number | null }[]; suggested: PunchKind | PunchKind[]; planStart: number | null; planEnd: number | null; shiftOutside?:boolean;
 }) {
   const KINDS: PunchKind[] = autoBreakOn ? ['in', 'out'] : ALL;
   const [brk, setBrk] = useState<{ on: boolean; v: number | null }>({ on: false, v: breakNow ?? 0 });
@@ -63,7 +63,7 @@ export function CorrectionForm({ autoBreakOn, breakNow, date, current, suggested
     ? `${hasK('break_start') ? '休憩終了' : '休憩開始'}の記録がありません。休憩を取っていないなら、もう片方も「取り消す」にしてください` : '';
   const same = picked.filter((k) => !rows[k].del && cur(k) === rows[k].minute);
 
-  if (!open) return <div><button className="btn" style={{ width: '100%' }} onClick={begin}>打刻の修正を申請（{autoBreakOn ? '出勤・退勤・休憩' : '出勤・休憩・退勤'}をまとめて）</button>{node}</div>;
+  if (!open) return <div>{shiftOutside && planEnd!==null && <div className="card" style={{marginBottom:8}}><b>シフト外の打刻を確認</b><p className="sub">シフト終了時刻で実際に勤務を終えていた場合のみ、その時刻を申請してください。実際に超過勤務した場合は実績のまま記録します。</p><button type="button" className="btn" onClick={()=>{const r=init();r.out={on:true,minute:planEnd,del:false};setRows(r);setReason('シフト終了時刻で実際に勤務を終え、退勤打刻を忘れました');setErr('');setOpen(true);}}>シフト終了時刻で退勤していた（修正申請）</button> <button type="button" className="btn" onClick={()=>{ const r=init();r.out.on=true;setRows(r);setReason('実際にシフト外の勤務をしました。退勤時刻を確認します。');setOpen(true);}}>実際に超過勤務した（時刻確認）</button></div>}<button className="btn" style={{ width: '100%' }} onClick={begin}>打刻の修正を申請（{autoBreakOn ? '出勤・退勤・休憩' : '出勤・休憩・退勤'}をまとめて）</button>{node}</div>;
   return (
     <div className="card cr-card">
       <div className="cr-head">

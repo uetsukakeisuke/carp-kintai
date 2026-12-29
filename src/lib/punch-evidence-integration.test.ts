@@ -1,0 +1,18 @@
+import {beforeAll,afterAll,it,expect,vi} from 'vitest';
+import {PGlite} from '@electric-sql/pglite';
+import {readFileSync} from 'node:fs';
+const mock=vi.hoisted(()=>({db:null as any}));
+vi.mock('server-only',()=>({}));
+vi.mock('./time',async orig=>({...await orig<typeof import('./time')>(),jstParts:()=>({date:'2026-12-29',minute:1140})}));
+vi.mock('./db',()=>{const query:any=async(parts:TemplateStringsArray,...args:unknown[])=>{const text=parts.reduce((s,p,i)=>s+(i?'$'+i:'')+p,'');if(text.includes('pg_advisory_xact_lock'))return [];return (await mock.db.query(text,args)).rows;};
+query.savepoint=async(f:any)=>{await mock.db.exec('savepoint photo');try{const r=await f(query);await mock.db.exec('release savepoint photo');return r;}catch(e){await mock.db.exec('rollback to savepoint photo');throw e;}};
+query.begin=async(f:any)=>{await mock.db.exec('begin');try{const r=await f(query);await mock.db.exec('commit');return r;}catch(e){await mock.db.exec('rollback');throw e;}};
+return {sql:query,audit:vi.fn()};});
+import {recordPunch} from './data';
+import {PHOTO_NOTICE} from './punch-photo';
+const db=new PGlite();
+const jpeg=readFileSync(new URL('./test-fixtures/punch-photo-synthetic.jpg',import.meta.url));
+beforeAll(async()=>{mock.db=db;await db.exec(`create table staff(id int primary key,store_id int); insert into staff values(1,1),(2,1); create table punches(id bigserial primary key, staff_id int, store_id int, work_date date, kind text, minute int, via text, face text, face_distance numeric, original_minute int, correction_reason text,voided bool default false); insert into punches(staff_id,store_id,work_date,kind,minute,via) values (1,1,'2026-12-29','in',540,'mobile'),(1,1,'2026-12-29','out',1080,'auto'),(2,1,'2026-12-29','in',540,'mobile');`);await db.exec(readFileSync(new URL('../../db/migrations/022_punch_photos.sql',import.meta.url),'utf8'));vi.stubEnv('PUNCH_PHOTO_KEY',Buffer.alloc(32,5).toString('base64'));vi.stubEnv('PUNCH_PHOTOS_ENABLED','1');});
+afterAll(async()=>{vi.unstubAllEnvs();await db.close();});
+it('仮退勤を実退勤に更新し、実働超過を残し、写真を新打刻にだけ紐付ける',async()=>{const result=await recordPunch(1,'out','mobile',{face:'ok',distance:0.2},{jpeg:'data:image/jpeg;base64,'+jpeg.toString('base64'),source:'camera',notice:PHOTO_NOTICE});expect(result).toMatchObject({ok:true,minute:1140,over8:true,replacedProvisional:true,photoSaved:true});const rows=(await db.query('select minute,via,voided from punches where staff_id=1 order by id')).rows;expect(rows).toEqual([{minute:540,via:'mobile',voided:false},{minute:1080,via:'auto',voided:true},{minute:1140,via:'mobile',voided:false}]);expect((await db.query('select p.minute from punch_photos f join punches p on p.id=f.punch_id')).rows).toEqual([{minute:1140}]);});
+it('不正写真で打刻自体を失わず、8時間超の実績を保存',async()=>{expect(await recordPunch(2,'out','terminal',{face:'ok',distance:0.2},{jpeg:'bad',source:'camera',notice:PHOTO_NOTICE})).toMatchObject({ok:true,minute:1140,over8:true,replacedProvisional:false,photoSaved:false});expect((await db.query('select minute from punches where staff_id=2 and kind=\'out\'')).rows).toEqual([{minute:1140}]);});
