@@ -2,6 +2,7 @@
 import { useMemo, useState } from 'react';
 import Link from '@/components/IntentLink';
 import { useRouter } from 'next/navigation';
+import { useAttendanceBulk } from './useAttendanceBulk';
 
 export type Cell = {
   in: number | null; out: number | null; work: number; brk: number; state: string;
@@ -25,15 +26,16 @@ function kindOf(c: Cell, d: string, today: string): string {
   return 'done';
 }
 
-export function MonthGrid({ ym, stores, storeId, days, rows, today }: {
-  ym: string; stores: { id: number; name: string }[]; storeId: number; days: GridDay[]; rows: GridRow[]; today: string;
+export function MonthGrid({ ym, stores, storeId, days, rows, today, blocked, bulkAllowed, nowMinute }: {
+  ym: string; stores: { id: number; name: string }[]; storeId: number; days: GridDay[]; rows: GridRow[]; today: string; blocked:string[]; bulkAllowed:boolean; nowMinute:number;
 }) {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>('times');
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState(true);
   const [y, m] = ym.split('-').map(Number);
   const q = (o: { ym?: string; store?: number }) => `/manage/attendance/month?store=${o.store ?? storeId}&ym=${o.ym ?? ym}`;
   const shown = all ? rows : rows.filter((r) => Object.keys(r.cells).length > 0);
+  const bulk=useAttendanceBulk({rows:shown,days,today,nowMinute,storeId,bulkAllowed,blocked});
   const hidden = rows.length - shown.length;
 
   // 行の合計（実働時間・勤務日数・シフトの日数）と、日の合計（人数・時間）
@@ -99,13 +101,14 @@ export function MonthGrid({ ym, stores, storeId, days, rows, today }: {
         </div>
       </div>
 
+      {bulk.controls}
       <div className="amg-wrap">
         <table className="amg-tbl">
           <thead>
             <tr>
               <th className="amg-name amg-corner" rowSpan={2}>
                 <span className="sub">{shown.length}人</span>
-                {hidden > 0 || all ? <button type="button" className="btn ghost sm" onClick={() => setAll(!all)}>{all ? '勤務のある人だけ' : `全員（+${hidden}）`}</button> : null}
+                {hidden > 0 || all ? <button type="button" className="btn ghost sm" onClick={() => { bulk.reset(); setAll(!all); }}>{all ? '勤務のある人だけ' : `全員（+${hidden}）`}</button> : null}
               </th>
               {days.map((d) => (
                 <th key={d.d} className={`amg-dh${d.wd === 0 || d.holiday ? ' sun' : d.wd === 6 ? ' sat' : ''}${d.today ? ' today' : ''}`} title={d.holiday ?? undefined}>
@@ -133,7 +136,7 @@ export function MonthGrid({ ym, stores, storeId, days, rows, today }: {
                   {days.map((d) => {
                     const c = r.cells[d.d];
                     const off = d.wd === 0 || d.wd === 6 || !!d.holiday;
-                    if (!c) return <td key={d.d} className={`amg-c${off ? ' off' : ''}${d.today ? ' today' : ''}`} />;
+                    if (!c) return <td key={d.d} {...bulk.cellProps(r,d)} className={`amg-c${off ? ' off' : ''}${d.today ? ' today' : ''}`}>{bulk.mode?bulk.button(r,d,null):<Link href={`/manage/attendance?store=${storeId}&d=${d.d}`} scroll={false} className="amg-in" aria-label={`${r.name} ${d.n}日 個別編集`}/> }</td>;
                     const k = kindOf(c, d.d, today);
                     const late = c.plan && c.in !== null && c.in > c.plan[0];
                     const early = c.plan && c.out !== null && c.out < c.plan[1] - 5;
@@ -146,15 +149,18 @@ export function MonthGrid({ ym, stores, storeId, days, rows, today }: {
                     const bad = c.issues?.some((x) => x.startsWith('bad:'));
                     const o8 = c.issues?.some((x) => x.includes(':over8:'));
                     return (
-                      <td key={d.d} className={`amg-c k-${k}${off ? ' off' : ''}${d.today ? ' today' : ''}${c.fixed || c.auto ? ' fixed' : ''}${bad ? ' iss-bad' : ''}`} title={title}>
-                        <Link href={`/manage/attendance?store=${storeId}&d=${d.d}`} scroll={false} className="amg-in">
-                          {mode === 'plan' ? (
+                      <td key={d.d} {...bulk.cellProps(r,d)} className={`amg-c k-${k}${off ? ' off' : ''}${d.today ? ' today' : ''}${c.fixed || c.auto ? ' fixed' : ''}${bad ? ' iss-bad' : ''}`} title={title}>
+                        {bulk.mode?bulk.button(r,d,(mode === 'plan' ? (
                             c.plan ? <><span>{hm(c.plan[0])}</span><span>{hm(c.plan[1])}</span></> : <span className="sub">—</span>
                           ) : k === 'absent' ? <span className="amg-abs">欠勤?</span>
                             : k === 'planned' ? <><span className="amg-pl">{hm(c.plan![0])}</span><span className="amg-pl">{hm(c.plan![1])}</span></>
                             : mode === 'hours' ? <><b>{hh(c.work)}</b>{c.brk > 0 && <small>休{c.brk}</small>}</>
-                            : <><span className={late ? 'amg-warn' : ''}>{hm(c.in!)}</span><span className={c.out === null ? 'amg-bad' : early ? 'amg-warn' : ''}>{c.out !== null ? hm(c.out) : k === 'live' ? '勤務中' : '退勤なし'}</span></>}
-                        </Link>
+                            : <><span className={late ? 'amg-warn' : ''}>{hm(c.in!)}</span><span className={c.out === null ? 'amg-bad' : early ? 'amg-warn' : ''}>{c.out !== null ? hm(c.out) : k === 'live' ? '勤務中' : '退勤なし'}</span></>)):<Link href={`/manage/attendance?store=${storeId}&d=${d.d}`} scroll={false} className="amg-in">{mode === 'plan' ? (
+                            c.plan ? <><span>{hm(c.plan[0])}</span><span>{hm(c.plan[1])}</span></> : <span className="sub">—</span>
+                          ) : k === 'absent' ? <span className="amg-abs">欠勤?</span>
+                            : k === 'planned' ? <><span className="amg-pl">{hm(c.plan![0])}</span><span className="amg-pl">{hm(c.plan![1])}</span></>
+                            : mode === 'hours' ? <><b>{hh(c.work)}</b>{c.brk > 0 && <small>休{c.brk}</small>}</>
+                            : <><span className={late ? 'amg-warn' : ''}>{hm(c.in!)}</span><span className={c.out === null ? 'amg-bad' : early ? 'amg-warn' : ''}>{c.out !== null ? hm(c.out) : k === 'live' ? '勤務中' : '退勤なし'}</span></>}</Link>}
                         {c.req && <span className="amg-req" aria-label="修正の申請あり">💬</span>}
                         {c.face && <span className="amg-face" aria-label="顔の確認が必要">!</span>}
                         {o8 && <span className="amg-o8" aria-label="8時間超">8h超</span>}
@@ -176,6 +182,7 @@ export function MonthGrid({ ym, stores, storeId, days, rows, today }: {
           </tfoot>
         </table>
       </div>
+      {bulk.editor}{bulk.toastNode}
       <p className="sub amg-legend">
         <span className="lg fixed">修正・自動退勤あり</span><span className="lg missing">退勤なし</span><span className="lg absent">シフトあり・打刻なし</span>
         <span className="lg warn">遅刻・早退（シフトと比べて）</span><span className="lg o8">8時間超（12/17〜）</span><span className="lg issb">自動チェックで要対応</span><span>💬 修正の申請あり</span>
