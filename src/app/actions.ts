@@ -1,4 +1,5 @@
 'use server';
+import {automatedStore,monthlyPeriod} from '@/lib/monthly-shift';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import {
@@ -159,8 +160,10 @@ export async function requestCorrectionAction(date: string, rawItems: { kind: Pu
 export async function saveHopesAction(year: number, month: number, days: { date: string; start: number; end: number; parts?: unknown }[], submit: boolean): Promise<Result> {
   const u = await requireUser();
   const from = ymd(year, month, 1), to = ymd(year, month, daysInMonth(year, month));
-  const [p] = await sql<{ hope_open: string | null; hope_deadline: string | null }[]>`
+  const [raw] = await sql<{ hope_open: string | null; hope_deadline: string | null }[]>`
     select hope_open, hope_deadline from shift_periods where store_id = ${u.store_id ?? 0} and year = ${year} and month = ${month}`;
+  const auto=automatedStore(u.store_id)?monthlyPeriod(year,month):null;
+  const p={hope_open:raw?.hope_open??auto?.open??null,hope_deadline:raw?.hope_deadline??auto?.deadline??null};
   const today = jstParts().date;
   if (p?.hope_open && today < p.hope_open) return { ok: false, error: `${month}月分の受付は${Number(p.hope_open.slice(5, 7))}月${Number(p.hope_open.slice(8))}日からです` };
   if (p?.hope_deadline && today > p.hope_deadline) return { ok: false, error: '締切を過ぎています。変更は店長に相談してください' };

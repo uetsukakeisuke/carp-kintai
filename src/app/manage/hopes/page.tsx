@@ -1,3 +1,4 @@
+import {automatedStore,monthlyPeriod} from '@/lib/monthly-shift';
 import { requireManager } from '@/lib/auth';
 import Link from '@/components/IntentLink';
 import { listStores, monthBundle } from '@/lib/data';
@@ -33,11 +34,12 @@ export default async function HopeStatusPage({ searchParams }: { searchParams: P
           <Link className="btn" href={`/manage/hopes?store=${store.id}&ym=${next}`} aria-label="次の月">›</Link>
         </div>
       </div>
+      {automatedStore(store.id)&&<p className="banner">翌月希望：毎月1〜10日、11日に管理者用の下書きを作ります（公開は手動）。</p>}
       <HopeNotice day={noticeDay} ready={noticeReady} />
       <HopeBoard
         key={`${store.id}-${ym}`}
         storeId={store.id} year={y} month={m} today={now}
-        open={b.period?.hope_open ?? null} deadline={b.period?.hope_deadline ?? null}
+        open={b.period?.hope_open ?? (automatedStore(store.id)?monthlyPeriod(y,m).open:null)} deadline={b.period?.hope_deadline ?? (automatedStore(store.id)?monthlyPeriod(y,m).deadline:null)}
         staff={staff.map((s) => ({ id: s.id, name: s.name }))}
         hopes={b.hopes.filter((h) => ids.has(h.staff_id))}
         subs={b.subs.filter((x) => ids.has(x.staff_id)).map((x) => ({ staff_id: x.staff_id, submitted_at: jstParts(new Date(x.submitted_at)).date }))}

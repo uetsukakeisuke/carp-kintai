@@ -1,3 +1,5 @@
+import {monthlyDraftRun} from '@/lib/monthly-shift-data';
+import {automatedStore,monthlyPeriod,nextMonth} from '@/lib/monthly-shift';
 import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 import { purgeExpiredPunchPhotos } from '@/lib/punch-photo-data';
@@ -17,7 +19,13 @@ export async function GET(req: Request) {
   // Cleanup independently of notification configuration, only on an authenticated cron.
   let photoPurgeOk: boolean | null = null;
   if(secret) { try { await purgeExpiredPunchPhotos(); photoPurgeOk = true; } catch { photoPurgeOk = false; console.error("[punch-photo] 期限切れ写真の削除に失敗"); } }
-  if (!(await notifyReady())) return NextResponse.json({ ok: true, skipped: 'not ready', photoPurgeOk });
+  // A secret is required for all monthly writes; merely installing code does not enable automation.
+  let monthly:Awaited<ReturnType<typeof monthlyDraftRun>>|null=null;
+  if(secret){try{monthly=await monthlyDraftRun();}catch{console.error('[monthly-shift] draft failed');monthly={status:'blocked',storeId:Number(process.env.MONTHLY_DRAFT_STORE_ID),...nextMonth(jstParts().date),reason:'下書き処理エラー（未公開）'};}}
+  if (!(await notifyReady())) return NextResponse.json({ ok: true, skipped: 'not ready', photoPurgeOk, monthly });
+  if(monthly&&(monthly.status==='draft'||monthly.status==='blocked')){
+    try { await sendNow({kind:'monthly_shift_draft',key:`monthly-draft:${monthly.storeId}:${monthly.year}-${monthly.month}:${monthly.status}`,title:monthly.status==='draft'?'翌月シフトの管理者用下書きを保存':'翌月シフトの自動下書き保留',body:monthly.status==='draft'?`追加${monthly.added}件。要確認${monthly.issues?.length??0}件。スタッフにはまだ公開していません。`:monthly.reason??'管理者の確認が必要です',url:`/manage/shifts?store=${monthly.storeId}&ym=${monthly.year}-${String(monthly.month).padStart(2,'0')}`,to:{managers:true}}); } catch { console.error('[monthly-shift] manager notification failed'); }
+  }
   const today = jstParts().date;
   const [cy, cm, cd] = today.split('-').map(Number);
   const y = cm === 12 ? cy + 1 : cy, m = cm === 12 ? 1 : cm + 1;
@@ -27,10 +35,11 @@ export async function GET(req: Request) {
     left join shift_periods p on p.store_id = s.id and p.year = ${y} and p.month = ${m} where s.active`;
   const sent: Record<string, unknown>[] = [];
   for (const st of stores) {
+    if(automatedStore(st.id)){const p=monthlyPeriod(y,m);st.open??=p.open;st.deadline??=p.deadline;}
     if (st.open && today < st.open) continue;
     if (st.deadline && today > st.deadline) continue;
     const two = st.deadline ? new Date(Date.parse(`${st.deadline}T00:00:00+09:00`) - 2 * 864e5 + 9 * 36e5).toISOString().slice(0, 10) : null;
-    const kind = day && cd === day ? 'hope_request' : two === today ? 'hope_reminder' : null;
+    const kind = (automatedStore(st.id)?cd===1:day && cd===day) ? 'hope_request' : two === today ? 'hope_reminder' : null;
     if (!kind) continue;
     // まだ出していない人（月給の人は除く）
     const ids = (await sql<{ id: number }[]>`
@@ -46,5 +55,5 @@ export async function GET(req: Request) {
     });
     sent.push({ store: st.id, kind, ...r });
   }
-  return NextResponse.json({ ok: true, today, sent, photoPurgeOk });
+  return NextResponse.json({ ok: true, today, sent, photoPurgeOk, monthly });
 }

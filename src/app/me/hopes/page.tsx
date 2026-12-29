@@ -1,3 +1,4 @@
+import {automatedStore,monthlyPeriod} from '@/lib/monthly-shift';
 import Link from '@/components/IntentLink';
 import { requireUser } from '@/lib/auth';
 import { sql } from '@/lib/db';
@@ -16,7 +17,7 @@ export default async function HopesPage({ searchParams }: { searchParams: Promis
   const ym = /^\d{4}-\d{2}$/.test(sp.ym ?? '') ? sp.ym! : def;
   const [y, m] = ym.split('-').map(Number);
   const from = ymd(y, m, 1), to = ymd(y, m, daysInMonth(y, m));
-  const [hopes, [sub], [period], slots, others] = await Promise.all([
+  const [hopes, [sub], [rawPeriod], slots, others] = await Promise.all([
     sql<{ work_date: string; start_min: number; end_min: number; parts: unknown }[]>`select work_date, start_min, end_min, to_jsonb(h)->'parts' as parts from shift_hopes h where staff_id = ${u.id} and work_date between ${from} and ${to}`,
     sql<{ submitted_at: Date }[]>`select submitted_at from hope_submissions where staff_id = ${u.id} and year = ${y} and month = ${m}`,
     sql<{ hope_open: string | null; hope_deadline: string | null; status: string }[]>`select hope_open, hope_deadline, status from shift_periods where store_id = ${u.store_id ?? 0} and year = ${y} and month = ${m}`,
@@ -25,6 +26,8 @@ export default async function HopesPage({ searchParams }: { searchParams: Promis
     sql<{ staff_id: number; work_date: string; start_min: number; end_min: number; parts: unknown }[]>`select h.staff_id, h.work_date, h.start_min, h.end_min, to_jsonb(h)->'parts' as parts
       from shift_hopes h join staff s on s.id = h.staff_id where s.store_id = ${u.store_id ?? 0} and h.staff_id <> ${u.id} and h.work_date between ${from} and ${to} order by h.staff_id`,
   ]);
+  const auto=automatedStore(u.store_id)?monthlyPeriod(y,m):null;
+  const period={status:rawPeriod?.status,hope_open:rawPeriod?.hope_open??auto?.open??null,hope_deadline:rawPeriod?.hope_deadline??auto?.deadline??null};
   const slotView = slots;
   // ほかの人の希望の時間だけ（枠の人数を数える用。誰かは渡さない）
   const otherRanges: Record<string, SlotRange[]> = {};
