@@ -1518,3 +1518,22 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
   --f-num: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   font-family: var(--f-body);
 }
+
+/* 打刻・管理の軽量初期画面。頻用操作と詳細表示を分ける。 */
+.attendance-quick {display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px}
+.attendance-quick .btn{min-height:40px}
+.punch-home .punchcard{margin-top:8px}
+@media(max-width:760px){.attendance-quick{display:grid;grid-template-columns:repeat(auto-fit,minmax(136px,1fr));gap:6px}.attendance-quick .btn{white-space:normal;text-align:center;padding:9px 8px;font-size:12px}.punch-home .punchcard{margin:8px 0 12px;padding:12px}.punch-home .taskcard{margin:10px 0}.punch-home .attendance-quick .btn{width:100%}}
+
+.attendance-summary {margin:10px 0 14px}
+.attendance-summary .card {border-top:3px solid var(--accent);border-radius:10px;padding:10px 12px}
+.attendance-summary .k{font-weight:600}
+.punch-home .punchcard {border-radius:16px;border:1px solid var(--line);box-shadow:0 3px 12px #0000000a}
+.punch-home .pstate{margin:0 0 12px;justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:10px}
+@media(max-width:760px){.attendance-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.attendance-summary .big{font-size:20px}.attendance-summary .big small{display:block;margin-left:0}.attendance-summary .card{padding:8px}.attendance-summary .k{font-size:11px}.punch-home .pstate{display:flex;flex-wrap:wrap;font-size:12px}}
+/* シフト表は既存の操作・金額計算を変えず、勤怠実績と同じ管理カードの配色で揃える。 */
+.ssum.only-pc .card {border-top:3px solid var(--accent);padding:10px 12px;border-radius:10px}
+.ssum.only-pc .k {font-weight:600}
+.shift-ph {margin-bottom:8px}
+.shift-direct-controls .shift-direct-hint {color:var(--muted)}
+.ssum-sp.only-sp {border-left:3px solid var(--accent)}

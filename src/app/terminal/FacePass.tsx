@@ -1,5 +1,8 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { terminalPriorPunchesAction } from '@/app/prior-punch-actions';
+import { PriorPunchReview } from '@/components/PriorPunchReview';
+import type {PriorIssue} from '@/lib/prior-punch';
 import { terminalStateAction, terminalPunchAction, checkPunchCodeAction } from '@/app/actions';
 import { allowedActualPunches } from '@/lib/work-rules';
 import { lastKind, shownPunches, type PunchKind } from '@/lib/calc';
@@ -8,6 +11,7 @@ import { identify, saveLocalFace, PASS_THRESHOLD } from '@/lib/face-local';
 import { Keypad } from '@/components/Keypad';
 import { PUNCH_LABEL } from '@/components/PunchLog';
 import { call } from '@/lib/call';
+import { useCameraSession } from '@/lib/use-camera-session';
 import { PHOTO_NOTICE, PHOTO_NOTICE_TEXT } from '@/lib/punch-photo';
 
 /**
@@ -19,7 +23,7 @@ import { PHOTO_NOTICE, PHOTO_NOTICE_TEXT } from '@/lib/punch-photo';
  * 顔の特徴は端末内。写真保存が有効な場合は本人選択の打刻時に照合画像だけを送る。
  */
 type Row = { id: number; name: string; date?: string; punches?: { kind: PunchKind; minute: number }[] };
-type Found = { id: number; name: string; date: string; punches: { kind: PunchKind; minute: number }[]; dist: number | null; registered: boolean; code: string; photo?:string };
+type Found = { id: number; name: string; date: string; punches: { kind: PunchKind; minute: number }[]; dist: number | null; registered: boolean; code: string; photo?:string; prior?:{issues:PriorIssue[];count:number;pending:number;unavailable:boolean}; pendingReview?:number };
 type Phase =
   | { t: 'scan' } | { t: 'loading'; name: string } | { t: 'found'; f: Found; countdown: number | null }
   | { t: 'done'; text: string; bad?: boolean } | { t: 'unknown' }
@@ -34,7 +38,7 @@ const hm = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0
 
 export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }: { photosEnabled?:boolean; rows: Row[]; onPunched: () => void; onNameMode: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
-  const [cam, setCam] = useState<'starting' | 'on' | 'error'>('starting');
+
   const [ready, setReady] = useState(false);
   const [phase, setPhaseState] = useState<Phase>({ t: 'scan' });
   const phaseRef = useRef<Phase>({ t: 'scan' });
@@ -49,28 +53,27 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
   const [speed, setSpeed] = useState<number | null>(null);
   const lastHint = useRef('');
   const speedAt = useRef(0);
+  const punchInFlight=useRef(false),foundSeq=useRef(0);
+  const {snapshot:camera,ref:cameraRef,retry}=useCameraSession(video,()=>{
+    foundSeq.current++;streak.current={id:0,n:0,unknown:0};
+    if(!punchInFlight.current)setPhase({t:'scan'});
+  });
+  const cam=camera.status==='live'?'on':camera.status==='starting'?'starting':'error';
 
   // カメラ・顔の判定の準備、画面を消さない
   useEffect(() => {
-    let stream: MediaStream | null = null, lock: { release: () => Promise<void> } | null = null, alive = true;
-    (async () => {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
-        if (!alive) { stream.getTracks().forEach((t) => t.stop()); return; }
-        if (video.current) { video.current.srcObject = stream; await video.current.play().catch(() => {}); }
-        setCam('on');
-      } catch { if (alive) setCam('error'); }
-      try { await loadFace(); if (alive) setReady(true); } catch { if (alive) setErr('顔の判定の準備ができませんでした。通信を確認して、画面を再読み込みしてください。'); }
-    })();
-    const wake = async () => { try { lock = await (navigator as unknown as { wakeLock?: { request: (t: string) => Promise<{ release: () => Promise<void> }> } }).wakeLock?.request('screen') ?? null; } catch { /* 対応していない端末 */ } };
+    let lock: { release: () => Promise<void> } | null = null, alive = true;
+    void loadFace().then(()=>{if(alive)setReady(true);}).catch(()=>{if(alive)setErr('顔の判定の準備ができませんでした。通信を確認して、画面を再読み込みしてください。');});
+    const wake = async () => { try { const next = await (navigator as unknown as { wakeLock?: { request: (t: string) => Promise<{ release: () => Promise<void> }> } }).wakeLock?.request('screen') ?? null; if(alive){lock?.release().catch(()=>{});lock=next;}else next?.release().catch(()=>{}); } catch { /* 対応していない端末 */ } };
     wake();
     const onVis = () => { if (document.visibilityState === 'visible') wake(); };
     document.addEventListener('visibilitychange', onVis);
     navigator.storage?.persist?.().catch(() => {}); // 登録した顔が消されにくいように
-    return () => { alive = false; stream?.getTracks().forEach((t) => t.stop()); lock?.release().catch(() => {}); document.removeEventListener('visibilitychange', onVis); };
+    return () => { alive = false; lock?.release().catch(() => {}); document.removeEventListener('visibilitychange', onVis); };
   }, []);
 
   const back = useCallback((coolId?: number, maxSec = 8) => {
+    foundSeq.current++;
     // coolId＝0 は「登録されていない顔」の案内を閉じたとき（しばらく同じ案内を出さない）
     if (coolId !== undefined) ignore.current = { id: coolId, until: Date.now() + maxSec * 1000, seen: Date.now() };
     streak.current = { id: 0, n: 0, unknown: 0 };
@@ -79,9 +82,12 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
   }, []);
 
   const punch = useCallback(async (f: Found, kind: PunchKind, savePhoto=false) => {
+    if(!cameraRef.current?.usable()){back();return;}
+    if(punchInFlight.current)return; punchInFlight.current=true;
     setPhase({ t: 'loading', name: f.name });
     const photo=photosEnabled&&savePhoto?{jpeg:f.photo??'',source:'camera' as const,notice:PHOTO_NOTICE}:undefined;
     const r = await call(() => terminalPunchAction(f.id, f.code, kind, f.registered ? { r: 'registered',photo } : { r: 'ok', dist: f.dist ?? undefined,photo }));
+    punchInFlight.current=false;
     setPhase({ t: 'done', text: r.ok ? `${f.name}さん　${r.message}` : r.error, bad: !r.ok });
     if (r.ok) onPunched();
     // 打刻した人は、前に立ち続けていても2秒たてば（離れて戻ればすぐ）また画面を出す
@@ -90,20 +96,22 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
 
   // 本人とわかったら、その人の今日の状態を読み、出勤前なら自動で出勤へ
   const found = useCallback(async (row: Row, dist: number | null, registered = false, code = '', photo?:string) => {
-    const show = (punches: { kind: PunchKind; minute: number }[], date: string) =>
-      setPhase({ t: 'found', f: { id: row.id, name: row.name, date, punches, dist, registered, code,photo }, countdown: !photosEnabled&&punches.length === 0 ? AUTO_SEC : null });
-    if (row.punches) show(row.punches, row.date ?? ''); else setPhase({ t: 'loading', name: row.name });
-    const x = await call(() => terminalStateAction(row.id));
-    const cur = phaseRef.current;
-    if (!x.ok) { if (!row.punches) { setPhase({ t: 'done', text: x.error, bad: true }); setTimeout(() => back(row.id), 3000); } return; }
-    // スマホで打刻していたなど、端末の情報が古かったときだけ画面を直す
-    const stillMe = (cur.t === 'found' && cur.f.id === row.id) || (cur.t === 'loading' && cur.name === row.name);
-    if (stillMe && (!row.punches || x.date !== row.date || JSON.stringify(x.punches) !== JSON.stringify(row.punches))) show(x.punches, x.date);
+    // No automatic countdown from the cached row before checking old missing punches.
+    const seq=++foundSeq.current,generation=cameraRef.current?.generation();
+    setPhase({t:'loading',name:row.name});
+    const [x,prior]=await Promise.all([call(()=>terminalStateAction(row.id)),call(()=>terminalPriorPunchesAction(row.id),4000)]);
+    const cur=phaseRef.current;
+    if(seq!==foundSeq.current||cur.t!=='loading'||cur.name!==row.name||!cameraRef.current?.usable(generation))return;
+    if(!x.ok&&!row.punches){setPhase({t:'done',text:x.error,bad:true});setTimeout(()=>back(row.id),3000);return;}
+    const punches=x.ok?x.punches:row.punches??[],date=x.ok?x.date:row.date??'';
+    const review=(!prior.ok||prior.count>0)?{issues:prior.ok?prior.issues:[],count:prior.ok?prior.count:0,pending:prior.ok?prior.pending:0,unavailable:!prior.ok}:undefined;
+    setPhase({t:'found',f:{id:row.id,name:row.name,date,punches,dist,registered,code,photo,prior:review,pendingReview:prior.ok?prior.pending:0},countdown:x.ok&&!review&&!photosEnabled&&punches.length===0?AUTO_SEC:null});
   }, [back,photosEnabled]);
 
   // 自動出勤のカウントダウン
   useEffect(() => {
     if (phase.t !== 'found' || phase.countdown === null) return;
+    if(!cameraRef.current?.usable()){back();return;}
     if (phase.countdown <= 0) { punch(phase.f, 'in'); return; }
     const t = setTimeout(() => { const p = phaseRef.current; if (p.t === 'found' && p.countdown !== null) setPhase({ ...p, countdown: p.countdown - 1 }); }, 1000);
     return () => clearTimeout(t);
@@ -112,7 +120,7 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
   useEffect(() => {
     if (phase.t !== 'found' || phase.countdown !== null) return;
     const id = phase.f.id;
-    const t = setTimeout(() => { if (phaseRef.current.t === 'found') back(id, 10); }, 15000);
+    const t = setTimeout(() => { if (phaseRef.current.t === 'found') back(id, 10); }, phase.f.prior ? 45000 : 15000);
     return () => clearTimeout(t);
   }, [phase, back]);
   useEffect(() => {
@@ -125,15 +133,16 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
   useEffect(() => {
     if (!ready || cam !== 'on') return;
     let alive = true;
+    const generation=camera.generation;
     (async () => {
       while (alive) {
         const p = phaseRef.current, v = video.current;
-        if (!v || v.readyState < 2 || (p.t !== 'scan' && p.t !== 'reg-capture')) { await sleep(200); continue; }
+        if (!v || !cameraRef.current?.usable(generation) || (p.t !== 'scan' && p.t !== 'reg-capture')) { await sleep(200); continue; }
         let gap = 120;
         const t0 = performance.now();
         try {
           const r = await detectFace(photosEnabled?freezeFaceFrame(v):v, MIN_SIZE,photosEnabled);
-          if (!alive) break;
+          if (!alive || !cameraRef.current?.usable(generation)) break;
           const cur = phaseRef.current;
           if ('err' in r) {
             streak.current.n = 0;
@@ -176,7 +185,7 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
       }
     })();
     return () => { alive = false; };
-  }, [ready, cam, rows, found,photosEnabled]);
+  }, [ready, cam, camera.generation, rows, found,photosEnabled]);
 
   const p = phase;
   const greet = () => { const h = new Date().getHours(); return h < 11 ? 'おはようございます' : h < 17 ? 'こんにちは' : 'おつかれさまです'; };
@@ -184,10 +193,10 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
     <div className="fp">
       {photosEnabled&&<p className="sub" style={{textAlign:'center'}}>{PHOTO_NOTICE_TEXT} 写真保存は打刻ボタンで選択した場合のみです。</p>}
       <div className={`fp-cam${p.t === 'found' || p.t === 'done' || p.t === 'loading' ? ' dim' : ''}`}>
-        <video ref={video} playsInline muted aria-label="カメラの映像" />
+        <video ref={video} autoPlay playsInline muted aria-label="カメラの映像" />
         <i className="faceguide" aria-hidden />
         <div className="fp-status" aria-live="polite">
-          {cam === 'error' ? camHelp()
+          {cam === 'error' ? camera.message || camHelp()
             : cam === 'starting' || !ready ? '顔パスを準備しています…'
             : p.t === 'reg-capture' ? `${p.row.name}さん、カメラに顔を向けてください（自動で登録します）`
             : hint || 'カメラに顔を近づけてください'}
@@ -206,6 +215,8 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
                   <b className="fp-name">{p.f.name}さん</b>
                   {photosEnabled&&<p className="sub">{PHOTO_NOTICE_TEXT}</p>}
                   <span className="sub">{greet()}{p.f.registered ? '（この端末に顔を登録しました）' : ''}</span>
+                  {p.f.prior ? <PriorPunchReview issues={p.f.prior.issues} count={p.f.prior.count} pending={p.f.prior.pending} unavailable={p.f.prior.unavailable} onClose={()=>back(p.f.id,15)} onContinue={()=>setPhase({...p,f:{...p.f,prior:undefined},countdown:null})}/> : <>
+                  {!!p.f.pendingReview&&<p className="sub">過去の修正申請が{p.f.pendingReview}日分、承認待ちです（再申請不要）。</p>}
                   {p.countdown !== null ? (
                     <>
                       <div className="fp-count"><b className="num">{p.countdown}</b>秒後に出勤します</div>
@@ -224,7 +235,7 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
                       </div>
                       <button className="btn" onClick={() => back(p.f.id, 15)}>閉じる（別の人です）</button>
                     </>
-                  )}
+                  )}</>}
                 </>
               );
             })()}
@@ -243,6 +254,10 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
           )}
       </div>
 
+      <div className="row" style={{gap:8,justifyContent:'center'}}>
+        <button className="btn" type="button" disabled={punchInFlight.current} onClick={()=>{back();retry();}}>カメラを再起動</button>
+        {cam!=='on'&&<button className="btn primary" type="button" onClick={onNameMode}>名前を選んで打刻（店長確認）</button>}
+      </div>
       {p.t === 'reg-name' && (
         <div className="fp-panel">
           <b>顔の登録：自分の名前を押してください</b>

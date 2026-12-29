@@ -1,3 +1,4 @@
+import { attendanceHistoryStart, showingDetails } from '@/lib/initial-view';
 import { dayReports, snapshotOf } from '@/lib/workday-report';
 import { shiftDeviation, deviationText } from '@/lib/shift-deviation';
 import { WorkdayReportForm } from '@/components/WorkdayReportForm';
@@ -15,36 +16,36 @@ import { decideCorrectionAction } from '@/app/actions';
 import { EditPunchesButton, AddAttendance } from './PunchEditor';
 import { partsText, isSplit } from '@/lib/shift-parts';
 import { AttendanceTabs } from './AttendanceTabs';
-import { MonthlyBudgetOverview } from './MonthlyBudgetOverview';
 import { Findings } from './Findings';
 import { anomaliesFromReads } from '@/lib/anomaly-data';
 import { groupByKey, firstByKey, staffDateKey } from '@/lib/attendance-index';
 import { dailyLimit, isProvisionalOut } from '@/lib/work-rules';
 import { OVER8_FROM } from '@/lib/anomaly';
 
-export default async function AttendancePage({ searchParams }: { searchParams: Promise<{ d?: string; store?: string }> }) {
+export default async function AttendancePage({ searchParams }: { searchParams: Promise<{ d?: string; store?: string; review?: string }> }) {
   const viewer=await requireManager(); // ページでも必ず確かめる（画面の枠の確認と並行して描かれるため）
   const sp = await searchParams;
   const now = jstParts();
   const d = /^\d{4}-\d{2}-\d{2}$/.test(sp.d ?? '') ? sp.d! : now.date;
-  const weekFrom = addDays(now.date, -13), historyFrom = addDays(weekFrom, -60);
+  const weekFrom = addDays(now.date, -13), extendedReview = showingDetails(sp.review), historyFrom = attendanceHistoryStart(weekFrom,sp.review);
   const [stores, staffAll, historyPunches, pending] = await Promise.all([
     listStores(), listStaff({ includeInactive: true }), punchesBetween(historyFrom, now.date), listCorrections({ status: 'pending' }),
   ]);
   const store = stores.find((s) => s.id === Number(sp.store)) ?? stores[0];
   const staff = staffAll.filter(s => s.active && (!store || s.store_id === store.id));
-  const [nowBoard, punches, weekShifts, otherDayShifts, rates, reports] = await Promise.all([
+  const punchPromise = d >= historyFrom && d <= now.date ? Promise.resolve(historyPunches.filter(p => p.work_date === d)) : punchesBetween(d, d);
+  const [nowBoard, punches, weekShifts, otherDayShifts, rates, reports, photoIds] = await Promise.all([
     d === now.date ? whoIsWorking(null, { staff: staffAll, punches: historyPunches, now }) : Promise.resolve(null),
-    d >= historyFrom && d <= now.date ? Promise.resolve(historyPunches.filter(p => p.work_date === d)) : punchesBetween(d, d),
+    punchPromise,
     publishedShifts(weekFrom, now.date, { storeId: store?.id }),
     d < weekFrom || d > now.date ? publishedShifts(d, d, { storeId: store?.id }) : Promise.resolve(null),
     ratesFor(staff.map(s => s.id)),
     dayReports(d,d),
+    viewer.role==='admin' ? punchPromise.then(ps=>availablePhotoIds(ps.map(p=>p.id))) : Promise.resolve(undefined),
   ]);
-  const photoIds=viewer.role==='admin'?await availablePhotoIds(punches.map(p=>p.id)):undefined;
   const shifts = otherDayShifts ?? weekShifts.filter(s => s.work_date === d);
   const weekPunches = historyPunches.filter(p => p.work_date >= weekFrom);
-  const found = anomaliesFromReads(store?.id ?? null, weekFrom, now.date, staffAll, historyPunches, weekShifts, now.date);
+  const found = extendedReview ? anomaliesFromReads(store?.id ?? null, weekFrom, now.date, staffAll, historyPunches, weekShifts, now.date) : [];
   const punchesByStaff = groupByKey(punches, p => p.staff_id);
   const shiftByStaff = firstByKey(shifts, s => s.staff_id);
   const weekByDay = groupByKey(weekPunches, p => staffDateKey(p.staff_id, p.work_date));
@@ -113,7 +114,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   return (
     <>
       <AttendanceTabs active="day" store={store?.id} />
-      <MonthlyBudgetOverview store={store} ym={d.slice(0, 7)} now={now} />
+      <div className="attendance-quick"><Link className="btn" href={`/manage/attendance/month?store=${store?.id}&ym=${d.slice(0,7)}`}>月の実績・人件費予算</Link><Link className="btn ghost" href={`/manage/attendance?store=${store?.id}&d=${d}${extendedReview?'':'&review=1'}`}>{extendedReview?'通常表示に戻す':'詳細自動チェック（過去履歴）'}</Link></div>
       <form className="row attendance-date" style={{ gap: 8, marginBottom: 8 }} action="/manage/attendance">
         <input type="hidden" name="store" value={store?.id} />
         <Link className="btn" href={`/manage/attendance?store=${store?.id}&d=${addDays(d, -1)}`} aria-label="前の日">‹</Link>
@@ -125,7 +126,13 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
       <div className="daystrip attendance-strip">
         {strip.map((k) => <Link key={k} className={k < addDays(now.date, -6) && k !== d ? "attendance-old-day" : undefined} href={`/manage/attendance?store=${store?.id}&d=${k}`} aria-current={k === d ? 'true' : undefined}><b>{Number(k.slice(8))}</b><small>{k === now.date ? '今日' : WD[weekday(k)]}</small></Link>)}
       </div>
-      <Findings items={found.filter((f) => f.level !== 'info' || f.date === d)} storeId={store?.id} title="直近2週間の勤怠の自動チェック" />
+      <section className="summary s4 attendance-summary">
+        <div className="card"><div className="k">{dateLabel(d)}の実績人件費{d === now.date ? '（現在まで）' : ''}</div><div className="big num">{yen(totalCost)}<small>／予定 {yen(totalPlan)}</small></div></div>
+        <div className="card"><div className="k">勤務中・休憩中</div><div className="mid num">{rows.filter((r) => r.sum.state === 'working' || r.sum.state === 'break').length}人</div></div>
+        <div className="card"><div className="k">退勤の打刻なし</div><div className={`mid num ${rows.some((r) => r.sum.state === 'missing') ? 'bad-t' : 'ok-t'}`}>{rows.filter((r) => r.sum.state === 'missing').length}件</div></div>
+        <div className="card"><div className="k">未出勤</div><div className={`mid num ${rows.some((r) => r.sum.state === 'absent') ? 'warn-t' : 'ok-t'}`}>{rows.filter((r) => r.sum.state === 'absent').length}人</div></div>
+      </section>
+      {extendedReview && <Findings items={found.filter((f) => f.level !== 'info' || f.date === d)} storeId={store?.id} title="直近2週間の勤怠の自動チェック" />}
       {groups.length > 0 && (
         <>
           <h2 className="sec" style={{ marginTop: 0 }}>打刻修正の申請（{groups.length}件）</h2>
@@ -150,12 +157,6 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
       </div>
       <FaceCheckOverview punches={weekPunches} staff={staff} storeId={store?.id} period="直近2週間" />
       {nowBoard && <div style={{ marginBottom: 14 }}><NowWorking initial={nowBoard} /></div>}
-      <section className="summary s4">
-        <div className="card"><div className="k">{dateLabel(d)}の実績人件費{d === now.date ? '（現在まで）' : ''}</div><div className="big num">{yen(totalCost)}<small>／予定 {yen(totalPlan)}</small></div></div>
-        <div className="card"><div className="k">勤務中・休憩中</div><div className="mid num">{rows.filter((r) => r.sum.state === 'working' || r.sum.state === 'break').length}人</div></div>
-        <div className="card"><div className="k">退勤の打刻なし</div><div className={`mid num ${rows.some((r) => r.sum.state === 'missing') ? 'bad-t' : 'ok-t'}`}>{rows.filter((r) => r.sum.state === 'missing').length}件</div></div>
-        <div className="card"><div className="k">未出勤</div><div className={`mid num ${rows.some((r) => r.sum.state === 'absent') ? 'warn-t' : 'ok-t'}`}>{rows.filter((r) => r.sum.state === 'absent').length}人</div></div>
-      </section>
       <div className="grid-wrap"><table className="tbl stack attendance-list" style={{ minWidth: 760 }}>
         <thead><tr><th>スタッフ</th><th>予定</th><th>打刻</th><th>休憩</th><th>実働</th><th>状態</th><th>人件費</th><th /></tr></thead>
         <tbody>
