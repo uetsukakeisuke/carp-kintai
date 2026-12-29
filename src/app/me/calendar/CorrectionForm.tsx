@@ -2,7 +2,8 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { requestCorrectionAction } from '@/app/actions';
-import { placeBreak, type PunchKind } from '@/lib/calc';
+import { type Punch, type PunchKind } from '@/lib/calc';
+import { actualBreakMax, allocateBreakDuration, requestedWork } from '@/lib/break-duration';
 import { PUNCH_LABEL } from '@/components/PunchLog';
 import { useToast } from '@/components/Toast';
 import { call } from '@/lib/call';
@@ -12,13 +13,12 @@ const HOURS: number[] = []; for (let h = 5; h <= 29; h++) HOURS.push(h);
 const MINS: number[] = []; for (let m = 0; m < 60; m++) MINS.push(m);
 const hm = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;
 const ALL: PunchKind[] = ['in', 'break_start', 'break_end', 'out'];
-const BREAKS: number[] = []; for (let b = 0; b <= 180; b += 5) BREAKS.push(b);
 const r5 = (x: number) => Math.min(1799, Math.max(300, x));
 
 /** 出勤・休憩開始・休憩終了・退勤を1回の申請でまとめて直す。直す打刻にチェックを入れて時刻を選ぶ */
-export function CorrectionForm({ autoBreakOn, breakNow, date, current, suggested, planStart, planEnd, shiftOutside = false }: {
+export function CorrectionForm({ autoBreakOn, breakNow, date, current, suggested, planStart, planEnd, shiftOutside = false, allPunches }: {
   autoBreakOn: boolean; breakNow: number | null; // 休憩を自動で引く日か／いま入っている休憩（分。null は自動）
-  date: string; current: { kind: PunchKind; minute: number | null }[]; suggested: PunchKind | PunchKind[]; planStart: number | null; planEnd: number | null; shiftOutside?:boolean;
+  date: string; current: { kind: PunchKind; minute: number | null }[]; suggested: PunchKind | PunchKind[]; planStart: number | null; planEnd: number | null; shiftOutside?:boolean; allPunches:Punch[];
 }) {
   const KINDS: PunchKind[] = autoBreakOn ? ['in', 'out'] : ALL;
   const [brk, setBrk] = useState<{ on: boolean; v: number | null }>({ on: false, v: breakNow ?? 0 });
@@ -50,12 +50,14 @@ export function CorrectionForm({ autoBreakOn, breakNow, date, current, suggested
   // 休憩を直すときは、出勤と退勤がそろってから（記録はそのまん中に置く。計算に使うのは長さだけ）
   const at = (k: PunchKind) => after.find((x) => x.k === k)?.m ?? null;
   const inM = at('in'), outM = at('out');
-  const brkAt = autoBreakOn && brk.on && brk.v !== null && inM !== null && outM !== null ? placeBreak(inM, outM, brk.v) : null;
+  const work = requestedWork(allPunches,picked.map(k=>({kind:k,minute:rows[k].del?-1:rows[k].minute})));
+  const maxBreak = actualBreakMax(work);
+  const brkAt = autoBreakOn && brk.on && brk.v !== null ? allocateBreakDuration(work,brk.v) : null;
   const brkItems: { kind: PunchKind; minute: number }[] = !autoBreakOn || !brk.on ? []
     : brk.v === null ? (breakNow === null ? [] : [{ kind: 'break_start', minute: -1 }, { kind: 'break_end', minute: -1 }])
-    : brkAt ? [{ kind: 'break_start', minute: brkAt[0] }, { kind: 'break_end', minute: brkAt[1] }] : [];
+    : brkAt ?? [];
   const bad = !autoBreakOn || !brk.on || brk.v === null || brkAt ? ''
-    : inM === null || outM === null ? '休憩を直すには、出勤と退勤の時刻も必要です（勤務中のときは、退勤してから申請してください）' : '休憩が勤務の長さを超えています';
+    : maxBreak === null ? '休憩を直すには、出勤と退勤の時刻も必要です（勤務中のときは、退勤してから申請してください）' : '実際の出退勤区間に収まる整数の休憩分数を入力してください';
   const count = picked.length + (brkItems.length ? 1 : 0);
   // 休憩の開始と終了が片方だけになるとき（止めはしない。今まさに休憩中のこともあるため）
   const hasK = (k: PunchKind) => after.some((x) => x.k === k);
@@ -103,11 +105,9 @@ export function CorrectionForm({ autoBreakOn, breakNow, date, current, suggested
             <label className="cr-k" htmlFor="cc-brk"><input id="cc-brk" type="checkbox" checked={brk.on} onChange={(e) => { setErr(''); setBrk((x) => ({ ...x, on: e.target.checked })); }} /><b>休憩</b></label>
             <span className="sub cr-now">今 <span className="num">{breakNow === null ? '自動' : breakNow ? `${breakNow}分` : 'なし'}</span></span>
             <span className="cr-time">
-              <select className="sel" aria-label="実際の休憩" disabled={!brk.on} value={brk.v === null ? 'auto' : String(brk.v)}
-                onChange={(e) => { setErr(''); setBrk({ on: true, v: e.target.value === 'auto' ? null : Number(e.target.value) }); }}>
-                {breakNow !== null && <option value="auto">自動に戻す</option>}
-                {[...new Set([...BREAKS, ...(breakNow === null ? [] : [breakNow])])].sort((a, b) => a - b).map((b) => <option key={b} value={b}>{b ? `${b}分` : '休憩なし'}</option>)}
-              </select>
+              <input className="in num" aria-label="実際の休憩（分）" type="number" inputMode="numeric" min={0} max={maxBreak??undefined} step={1} disabled={!brk.on} value={brk.v===null?'':Number.isNaN(brk.v)?'':brk.v} placeholder={brk.v===null?'自動':'分'} onChange={e=>{setErr('');setBrk({on:true,v:e.target.value===''?NaN:Number(e.target.value)})}}/> 分
+              {breakNow!==null&&<button type="button" className="btn sm" disabled={!brk.on} onClick={()=>setBrk({on:true,v:null})}>自動に戻す</button>}
+              <span className="sub">1分単位・{maxBreak===null?'出退勤の確定が必要':`最大 ${maxBreak}分`}。退勤から再出勤までの中抜けは含めないでください。</span>
             </span>
           </div>
         )}

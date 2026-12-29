@@ -146,7 +146,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           return qs.length ? <div key={st} className={`reqst q-${st}`}>{reqLabels(qs, sel).map(([a, b]) => `${a} ${b}`).join('・')} に修正 ・ {st === 'pending' ? '承認待ち' : st === 'approved' ? '承認されました' : '却下されました'}</div> : null;
         })}
         {sel <= now.date && (s.firstIn !== null || sh) && (
-          <CorrectionForm key={sel} autoBreakOn={autoBreakDay(sel)} breakNow={enteredBreak(ps)} date={sel} current={(['in', 'break_start', 'break_end', 'out'] as PunchKind[]).map((k) => ({ kind: k, minute: ps.find((p) => p.kind === k)?.minute ?? null }))}
+          <CorrectionForm key={sel} autoBreakOn={autoBreakDay(sel)} breakNow={enteredBreak(ps)} allPunches={ps.map(({kind,minute})=>({kind,minute}))} date={sel} current={(['in', 'break_start', 'break_end', 'out'] as PunchKind[]).map((k) => ({ kind: k, minute: ps.find((p) => p.kind === k)?.minute ?? null }))}
             shiftOutside={deviation.reason!=='none' && !!sh && s.segments.length <= 1} suggested={ps.some(isProvisionalOut) && s.segments.length === 1 ? 'out' : s.state === 'done' && autoBreakDay(sel) ? [] : s.state === 'missing' ? 'out' : s.firstIn === null && sel < now.date ? ['in', 'out'] : 'in'} planStart={sh?.start_min ?? null} planEnd={sh?.end_min ?? null} />
         )}
         <div className="cdday">
