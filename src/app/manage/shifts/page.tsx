@@ -39,6 +39,7 @@ export default async function ShiftsPage({ searchParams }: { searchParams: Promi
         <div className="shift-shortcuts">
           <Link className="btn" href={`/manage/shifts?store=${store.id}&ym=${def}`}>今月</Link>
           <Link className="btn" href={`/manage/shifts?store=${store.id}&ym=${upcoming}`}>来月</Link>
+          {b.period && b.period.status!=='draft' && <a className="btn primary" href={`/api/manage/shift-pdf?store=${store.id}&ym=${ym}`} download>月間シフトPDF</a>}
         </div>
       </div>
       {automatedStore(store.id)&&<Suspense fallback={null}><MonthlyRun storeId={store.id} year={y} month={m}/></Suspense>}
