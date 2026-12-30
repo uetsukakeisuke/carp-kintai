@@ -51,11 +51,13 @@ function evidenceJpeg(src:HTMLCanvasElement, b:{x:number;y:number;width:number;h
   const g=c.getContext('2d');if(!g)return;g.drawImage(src,x,y,w,h,0,0,c.width,c.height);const jpeg=c.toDataURL('image/jpeg',.8);return jpeg.length<=Math.ceil(PHOTO_MAX_BYTES/3)*4+23?jpeg:undefined;
 }
 export type Describe = { d: number[]; photo?: string } | { err: 'noface' | 'many' };
-export async function describeFace(src: HTMLCanvasElement | HTMLVideoElement | HTMLImageElement, capturePhoto = false): Promise<Describe> {
+/** nearest＝後ろに小さく写った人は無視して、いちばん手前（大きい）顔を使う。同じくらいの大きさで2人写っているときは判断しない */
+export async function describeFace(src: HTMLCanvasElement | HTMLVideoElement | HTMLImageElement, capturePhoto = false, nearest = false): Promise<Describe> {
   const fa = await loadFace();
   const dets = await fa.detectAllFaces(src, new fa.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.45 })).withFaceLandmarks(true).withFaceDescriptors();
   if (!dets.length) return { err: 'noface' };
-  if (dets.length > 1) return { err: 'many' };
+  dets.sort((a, b) => b.detection.box.width - a.detection.box.width);
+  if (dets.length > 1 && !(nearest && dets[1].detection.box.width < dets[0].detection.box.width * 0.7)) return { err: 'many' };
   return { d: Array.from(dets[0].descriptor).map((x) => Math.round(x * 1e5) / 1e5), photo: capturePhoto && src instanceof HTMLCanvasElement ? evidenceJpeg(src,dets[0].detection.box):undefined };
 }
 

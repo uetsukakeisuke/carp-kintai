@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { punchAction, checkPunchCodeAction } from '@/app/actions';
 import type { FacePunchResult } from '@/lib/punch-photo';
@@ -36,6 +36,9 @@ export function PunchPanel({ allowed, reClockIn, breaks, staffId, face = true, p
     return()=>{alive=false;document.removeEventListener('visibilitychange',vis);};
   },[]);
   const [faceDone, setFaceDone] = useState<FacePunchResult | null>(null); // 顔は済み。打刻コードを入れると記録する
+  // 顔が合った出勤は、入口の端末と同じく3秒待ってから記録する（押し間違い・別の人のときに止められる）
+  const [count, setCount] = useState<{ f: FacePunchResult; n: number } | null>(null);
+  const countRef = useRef(count); countRef.current = count;
   const [faceStep, setFaceStep] = useState<string | null>(null); // 打刻コードが正しかったら顔の撮影へ
   // 顔認証の準備を先にしておく（初回は数秒かかるため）
   useEffect(() => { if (face) { const t = setTimeout(() => loadFace().catch(() => {}), 1500); return () => clearTimeout(t); } }, [face]);
@@ -47,7 +50,7 @@ export function PunchPanel({ allowed, reClockIn, breaks, staffId, face = true, p
     return () => document.removeEventListener('visibilitychange', f);
   }, [router]);
 
-  const close = () => { setKind(null); setCode(''); setErr(''); setFaceStep(null); setFaceDone(null); };
+  const close = () => { setKind(null); setCode(''); setErr(''); setFaceStep(null); setFaceDone(null); setCount(null); };
   // 打刻コード（全員 1111）を入れると記録する
   const record = (v: string, f?: FacePunchResult, explicitKind?:PunchKind) => start(async () => {
     const k = explicitKind ?? kind!;
@@ -60,6 +63,13 @@ export function PunchPanel({ allowed, reClockIn, breaks, staffId, face = true, p
     void call(()=>myPriorPunchesAction()).then(x=>{if(x.ok)setPrior(x.issues);});
     toast(r.message ?? '記録しました'); // 新しい画面は打刻の返事と一緒に届く
   });
+  const goNow = () => { const c = countRef.current; if (!c) return; countRef.current = null; setCount(null); record(faceStep ?? '', c.f); };
+  useEffect(() => {
+    if (!count) return;
+    if (count.n <= 0) { goNow(); return; }
+    const t = setTimeout(() => setCount((c) => (c ? { ...c, n: c.n - 1 } : c)), 1000);
+    return () => clearTimeout(t);
+  }, [count]); // eslint-disable-line
   const submit = (v: string) => {
     if (!face || faceDone) return record(v, faceDone ?? undefined);
     start(async () => {
@@ -100,7 +110,11 @@ export function PunchPanel({ allowed, reClockIn, breaks, staffId, face = true, p
             {faceStep !== null ? (
               <>
                 {pending ? <p className="sub" style={{ textAlign: 'center' }}>記録しています…</p>
-                  : <FaceStep photosEnabled={photosEnabled} staffId={staffId} onResult={(f) => record(faceStep, f)} />}
+                  : count ? <>
+                    <div className="fp-count" role="status" style={{ textAlign: 'center' }}><b className="num">{count.n}</b>秒後に出勤します</div>
+                    <div className="row" style={{ gap: 8, justifyContent: 'center' }}><button type="button" className="btn primary big" onClick={goNow}>すぐ出勤</button></div>
+                  </>
+                  : <FaceStep photosEnabled={photosEnabled} staffId={staffId} onResult={(f) => (kind === 'in' && f.r === 'ok' ? setCount({ f, n: 3 }) : record(faceStep, f))} />}
               </>
             ) : (
               <>

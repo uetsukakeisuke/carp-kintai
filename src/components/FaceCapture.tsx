@@ -45,7 +45,7 @@ export function FaceCapture({ onDone, onSkip, skipLabel, busyText = '照合し�
       // The same frozen frame is used for matching and optional consented evidence.
       // No file input, native picker, or file save is involved in this operation.
       const frame=freezeFaceFrame(v);
-      const r=await describeFace(frame,capturePhoto);
+      const r=await describeFace(frame,capturePhoto,auto);
       if(!mounted.current||doneRef.current)return;
       if(!await s.settle(g)||session.current!==s||hidden()){setErr(INTERRUPTED);return;}
       if(!mounted.current||doneRef.current)return;
@@ -78,7 +78,7 @@ export function FaceCapture({ onDone, onSkip, skipLabel, busyText = '照合し�
         const v=video.current,s=session.current;
         if(!v||!s||busyRef.current||hidden()||!await s.settle(g)){await wait(200);continue;}
         try{
-          const r=await describeFace(freezeFaceFrame(v),capturePhoto);
+          const r=await describeFace(freezeFaceFrame(v),capturePhoto,true);
           if(!alive||doneRef.current)return;
           if(busyRef.current||!await s.settle(g)||hidden()||!alive)continue;
           if('d'in r){
