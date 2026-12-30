@@ -79,6 +79,19 @@ describe('カメラ起動・復帰・安全な照合',()=>{
    await s.start();expect(getUserMedia).toHaveBeenCalledTimes(2);
    expect(getUserMedia).toHaveBeenLastCalledWith({video:true,audio:false});s.dispose();
  });
+ it('ブラウザのタイマー（this が window 以外だと例外）でもカメラが始まる',async()=>{
+   const names=['setTimeout','clearTimeout','setInterval','clearInterval'] as const;
+   for(const n of names){
+     const real=globalThis[n] as unknown as (...a:unknown[])=>unknown;
+     vi.stubGlobal(n,function(this:unknown,...a:unknown[]){if(this!==undefined&&this!==globalThis)throw new TypeError('Illegal invocation');return real(...a);});
+   }
+   try{
+     const v=fakeVideo(),{stream}=fakeStream();
+     const s=createCameraSession(node(v),()=>{},{getUserMedia:async()=>stream});
+     await s.start();expect(s.status()).toBe('starting');
+     v.currentTime=.5;await tick();expect(s.status()).toBe('live');s.dispose();
+   }finally{vi.unstubAllGlobals();}
+ });
  it('許可拒否では自動で再要求しない',async()=>{
    const v=fakeVideo(),getUserMedia=vi.fn().mockRejectedValue({name:'NotAllowedError'});
    const s=createCameraSession(node(v),()=>{},{getUserMedia});

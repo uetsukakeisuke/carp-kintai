@@ -42,7 +42,9 @@ const pending=new WeakMap<object,Ticket>();
 
 export function createCameraSession(video:HTMLVideoElement,onChange:(s:CameraSnapshot)=>void,deps?:Partial<Dependencies>){
   const devices=typeof navigator!=='undefined'?navigator.mediaDevices:undefined;
-  const d:Dependencies={getUserMedia:devices?.getUserMedia?.bind(devices),now:Date.now,setInterval,clearInterval,setTimeout,clearTimeout,...deps};
+  // タイマーは必ず関数で包む。そのまま持たせて d.setTimeout() と呼ぶと、ブラウザでは
+  // 「Illegal invocation」になりカメラが始まらない（Node の自動テストでは起きない）。
+  const d:Dependencies={getUserMedia:devices?.getUserMedia?.bind(devices),now:()=>Date.now(),setInterval:(fn,ms)=>setInterval(fn,ms),clearInterval:id=>clearInterval(id),setTimeout:(fn,ms)=>setTimeout(fn,ms),clearTimeout:id=>clearTimeout(id),...deps};
   const brokerKey=deps?.getUserMedia??devices??video;
   let generation=0,status:CameraStatus='idle',stream:MediaStream|null=null,wanted=false,disposed=false,selectedDevice='';
   let watcher:ReturnType<typeof setInterval>|null=null,timer:ReturnType<typeof setTimeout>|null=null;
