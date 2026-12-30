@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useTransition } from 'react';
 import { PAYMENT_METHOD_LABELS } from '@/lib/staff-expenses';
 import { CATEGORIES, TRAVEL_KINDS } from '@/lib/expenses';
 import { shrinkImage } from '@/lib/shrink-image';
+import { BULK_LIMITS, importReceiptFiles } from '@/lib/receipt-bulk-import';
 import { submitReceiptAction } from './actions';
 export function ReceiptForm({today}:{today:string}){
  const [busy,start]=useTransition(),[file,setFile]=useState<File|null>(null),[preview,setPreview]=useState(''),[error,setError]=useState(''),[success,setSuccess]=useState(''),[kind,setKind]=useState('');
@@ -29,7 +30,15 @@ export function ReceiptForm({today}:{today:string}){
  };
  const [preparing,setPreparing]=useState(false),[claimType,setClaimType]=useState<'expense'|'travel'>('expense'),[travelKind,setTravelKind]=useState('');
  const route=['鉄道','新幹線','飛行機','バス','タクシー'].includes(travelKind);
- const camera=useRef<HTMLInputElement>(null),gallery=useRef<HTMLInputElement>(null),previewSeq=useRef(0);
+ const camera=useRef<HTMLInputElement>(null),gallery=useRef<HTMLInputElement>(null),zipPicker=useRef<HTMLInputElement>(null),previewSeq=useRef(0);
+ const [queue,setQueue]=useState<File[]>([]),[active,setActive]=useState<File|null>(null),[importing,setImporting]=useState(false),[importWarnings,setImportWarnings]=useState<string[]>([]),[submitted,setSubmitted]=useState(0);
+ const importLock=useRef(false),queueInfo=useRef<HTMLDivElement>(null);
+ useEffect(()=>{if(active&&submitted>0)queueInfo.current?.scrollIntoView({block:'start',behavior:'auto'});},[active,submitted]);
+ useEffect(()=>{
+  if(!active&&!queue.length)return;
+  const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='未申請の領収書があります。'};
+  window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);
+ },[active,queue.length]);
  const field:React.CSSProperties={display:'block',width:'100%',minHeight:44,border:'1px solid var(--line)',borderRadius:8,padding:'8px',fontSize:16,background:'var(--surface)',boxSizing:'border-box'};
  const form=useRef<HTMLFormElement>(null);
  const choose=async(f:File|undefined)=>{
@@ -37,20 +46,39 @@ export function ReceiptForm({today}:{today:string}){
   const seq=++previewSeq.current;
   ocr.current?.abort();ocr.current=null;setReading(false);setReadStatus('');setAutoFields([]);setConfirmed(false);setCardHint(false);setCardChecked(false);
   const clear:Partial<typeof values>={};for(const k of autofill.current)if(!edited.current.has(k))clear[k]=k==='date'?today:'';autofill.current.clear();setValues(v=>({...v,...clear}));
-  setError('');setFile(null);setPreview('');
+  setError('');setFile(null);setPreview('');setActive(f);
   setPreparing(true);
   try{const img=f.size<=4000000&&['image/jpeg','image/png','image/webp'].includes(f.type)?f:await shrinkImage(f,2400,.9);
    if(!img||img.size>4000000){setError('画像を読み取れません。JPEG/PNG形式・4MB以内で撮り直してください');return;}
-   setFile(img);const rdr=new FileReader();rdr.onload=()=>{if(previewSeq.current===seq)setPreview(String(rdr.result))};rdr.readAsDataURL(img);void startOcr(img);
+   if(previewSeq.current!==seq)return;setFile(img);const rdr=new FileReader();rdr.onload=()=>{if(previewSeq.current===seq)setPreview(String(rdr.result))};rdr.readAsDataURL(img);void startOcr(img);
   }catch{setError('画像を読み取れませんでした')}finally{setPreparing(false)}
  };
+ const resetReceipt=()=>{
+  ocr.current?.abort();ocr.current=null;previewSeq.current++;
+  setReading(false);setReadStatus('');setFile(null);setPreview('');setActive(null);setKind('');setPaymentMethod('');setTravelKind('');setClaimType('expense');
+  form.current?.reset();setValues({date:today,payee:'',amount:''});edited.current.clear();autofill.current.clear();setAutoFields([]);setConfirmed(false);setCardHint(false);setCardChecked(false);setError('');
+ };
+ const nextReceipt=()=>{
+  const [next,...rest]=queue;resetReceipt();setQueue(rest);if(next)void choose(next);
+ };
+ const addFiles=async(inputs:File[])=>{
+  if(!inputs.length||importLock.current||busy||preparing)return;
+  importLock.current=true;setImporting(true);setImportWarnings([]);setError('');
+  try{
+   const result=await importReceiptFiles(inputs,BULK_LIMITS.count-queue.length-(active?1:0),BULK_LIMITS.totalBytes-queue.reduce((sum,f)=>sum+f.size,active?.size??0));
+   setImportWarnings(result.warnings);
+   if(!result.files.length){setError('取り込める画像がありません。JPEG・PNG・WebPなどを選んでください。');return;}
+   if(active){setQueue(q=>[...q,...result.files]);}else{const [first,...rest]=result.files;setQueue(rest);void choose(first);}
+  }catch(e){setError(e instanceof Error?e.message:'取り込みできませんでした。画像またはZIPを確認してください。')}finally{importLock.current=false;setImporting(false);}
+ };
+ const blockInput=busy||preparing||importing;
  return <form ref={form} className="card" style={{padding:16}} onSubmit={e=>{
-  e.preventDefault();if(!file||!form.current){setError('領収書の画像を添付してください');return;}
+  e.preventDefault();if(importLock.current||importing||busy)return;if(!file||!form.current){setError('領収書の画像を添付してください');return;}
   if(reading){setError('読み取り完了までお待ちいただくか、読み取りを中止してください');return;}
   if(autoFields.length&&!confirmed){setError('自動入力した内容を領収書と照合してください');return;}
   if(cardHint&&!cardChecked){setError('カード決済の候補があります。個人立替か法人カード・会社払いか確認してください');return;}
   const fd=new FormData(form.current);fd.set('receipt',file);setError('');setSuccess('');
-  start(async()=>{try{const r=await submitReceiptAction(fd);if(!r.ok){setError(r.error??'申請できませんでした');return;}form.current?.reset();previewSeq.current++;setFile(null);setPreview('');setKind('');setPaymentMethod('');setTravelKind('');setValues({date:today,payee:'',amount:''});edited.current.clear();autofill.current.clear();setAutoFields([]);setConfirmed(false);setReadStatus('');setCardHint(false);setCardChecked(false);setSuccess('申請しました。管理者の承認待ちです。')}catch{setError('申請できませんでした。履歴を確認してから再試行してください')}});
+  start(async()=>{try{const r=await submitReceiptAction(fd);if(!r.ok){setError(r.error??'申請できませんでした');return;}setSubmitted(n=>n+1);setSuccess(queue.length?'1件申請しました。次の領収書を確認してください。':'申請しました。管理者の承認待ちです。');nextReceipt()}catch{setError('申請できませんでした。履歴を確認してから再試行してください')}});
  }}>
   <p className="sub">毎月末日23:59（日本時間）までの提出は当月分、翌月1日0:00以降は翌月分になります。領収書の日付と提出月は別です。</p>
   <h2 style={{margin:'0 0 10px',fontSize:17}}>新しい申請</h2>
@@ -60,18 +88,32 @@ export function ReceiptForm({today}:{today:string}){
   </div>
   <input type="hidden" name="claim_type" value={claimType}/>
   <label style={{display:'block',fontWeight:600}}>{claimType==='travel'?'領収書・利用明細の写真':'領収書の写真'}</label>
-  <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,margin:'6px 0'}}>
-   <input ref={camera} aria-label="カメラで領収書を撮影" type="file" accept="image/*" capture="environment" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';void choose(f)}} disabled={busy||preparing}/>
-   <input ref={gallery} aria-label="領収書の画像を選ぶ" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/*" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';void choose(f)}} disabled={busy||preparing}/>
-   <button type="button" className="btn" disabled={busy||preparing} onClick={()=>camera.current?.click()} style={{minHeight:44}}>写真を撮る</button>
-   <button type="button" className="btn" disabled={busy||preparing} onClick={()=>gallery.current?.click()} style={{minHeight:44}}>画像を選ぶ</button>
+  <div onDragOver={e=>{if(!blockInput)e.preventDefault()}} onDrop={e=>{e.preventDefault();if(!blockInput)void addFiles(Array.from(e.dataTransfer.files))}} onPaste={e=>{const fs=Array.from(e.clipboardData.files);if(fs.length){e.preventDefault();if(!blockInput)void addFiles(fs)}}} tabIndex={0} aria-label="画像・ZIP取り込みエリア" style={{border:'1px dashed var(--line)',borderRadius:8,padding:10,margin:'6px 0'}}>
+   <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(120px,1fr))',gap:8}}>
+    <input ref={camera} aria-label="カメラで領収書を撮影" type="file" accept="image/*" capture="environment" hidden onChange={e=>{const fs=Array.from(e.target.files??[]);e.target.value='';void addFiles(fs)}} disabled={blockInput}/>
+    <input ref={gallery} aria-label="領収書の画像をまとめて選ぶ" type="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/*" hidden onChange={e=>{const fs=Array.from(e.target.files??[]);e.target.value='';void addFiles(fs)}} disabled={blockInput}/>
+    <input ref={zipPicker} aria-label="領収書のZIPを選ぶ" type="file" multiple accept=".zip,application/zip,application/x-zip-compressed" hidden onChange={e=>{const fs=Array.from(e.target.files??[]);e.target.value='';void addFiles(fs)}} disabled={blockInput}/>
+    <button type="button" className="btn" disabled={blockInput} onClick={()=>camera.current?.click()} style={{minHeight:44}}>写真を撮る</button>
+    <button type="button" className="btn" disabled={blockInput} onClick={()=>gallery.current?.click()} style={{minHeight:44}}>画像をまとめて選ぶ</button>
+    <button type="button" className="btn" disabled={blockInput} onClick={()=>zipPicker.current?.click()} style={{minHeight:44}}>ZIPを取り込む</button>
+   </div>
+   <p className="sub" style={{margin:'8px 0 0'}}>複数選択・ドラッグ＆ドロップ・画像の貼り付けに対応。最大60枚（ZIPは1つ20MBまで）。1枚ずつ読み取り、確認・申請します。</p>
   </div>
+  {importing&&<p role="status" className="sub">領収書画像を取り込み中…</p>}
+  {importWarnings.length>0&&<details open className="sub"><summary>取込対象外 {importWarnings.length}件</summary><ul>{importWarnings.map((w,i)=><li key={i}>{w}</li>)}</ul></details>}
+  {(active||queue.length>0||submitted>0)&&<div ref={queueInfo} role="status" style={{padding:12,border:'1px solid var(--line)',borderRadius:8,margin:'8px 0'}}>
+   <b>今回の申請済 {submitted}件 ／ 未申請 {queue.length+(active?1:0)}件</b>
+   {active&&<div style={{overflowWrap:'anywhere',marginTop:6}}>確認中：{active.name}</div>}
+   {queue.length>0&&<details><summary>次の領収書 {queue.length}枚</summary><ol>{queue.map((f,i)=><li key={i} style={{overflowWrap:'anywhere'}}>{f.name}</li>)}</ol></details>}
+   {active&&<button type="button" className="btn" disabled={busy||importing||preparing} style={{marginTop:8}} onClick={()=>{if(window.confirm('この領収書は申請せず取り込み一覧から外しますか？'))nextReceipt()}}>この画像を外す</button>}
+   <p className="sub">未申請画像はこの画面内だけに保持されます。全件申請するまでページを閉じないでください。</p>
+  </div>}
   {claimType==='travel'&&<p className="sub">きっぷの領収書、ICカード利用履歴、宿泊の領収書などの画像を添付。別の支払いは分けて申請してください（同じ領収書の再利用は不可）。</p>}
   {preparing&&<p className="sub">画像を準備中…</p>}
   {readStatus&&<div role="status" aria-live="polite" style={{padding:10,borderRadius:8,background:'var(--surface)',border:'1px solid var(--line)',margin:'8px 0',fontSize:13}}>{readStatus}{reading&&<button type="button" className="btn" onClick={stopOcr} style={{display:'block',marginTop:8}}>読み取りを中止して手入力</button>}</div>}
   <p className="sub" style={{margin:'6px 0'}}>撮った画像から候補を自動入力します。文字認識は端末内で行い、画像を外部AIサービスに送ることはありません。手入力した項目は変更しません。</p>
   <input type="hidden" name="ocr_used" value={autoFields.length?'1':'0'}/>
-  {preview&&<details style={{border:'1px solid var(--line)',borderRadius:8,padding:10,margin:'8px 0'}}><summary style={{cursor:'pointer',fontWeight:600}}>画像添付済み・内容を確認</summary><img src={preview} alt="申請する領収書" style={{maxWidth:'100%',maxHeight:210,objectFit:'contain',display:'block',margin:'8px auto'}}/><p className="sub">原本を保管し、金額・日付が読めることを確認してください。</p></details>}
+  {preview&&<details open={queue.length>0||submitted>0} style={{border:'1px solid var(--line)',borderRadius:8,padding:10,margin:'8px 0'}}><summary style={{cursor:'pointer',fontWeight:600}}>画像添付済み・内容を確認</summary><img src={preview} alt="申請する領収書" style={{maxWidth:'100%',maxHeight:210,objectFit:'contain',display:'block',margin:'8px auto'}}/><p className="sub">原本を保管し、金額・日付が読めることを確認してください。</p></details>}
   <div style={{display:'grid',gap:10,marginTop:12}}>
    <label>{claimType==='travel'?'利用日・領収書の日付':'領収書の日付'}<input type="date" name="receipt_date" value={values.date} onChange={e=>change('date',e.target.value)} max={today} required style={field}/></label>
    {claimType==='travel'&&<>
@@ -96,8 +138,9 @@ export function ReceiptForm({today}:{today:string}){
    <input type="hidden" name="card_hint" value={cardHint?'1':'0'}/>
    {cardHint&&<label style={{display:'block',padding:12,border:'1px solid var(--line)',borderRadius:8}}><b>カード決済の可能性があります。</b><br/>カード決済でも個人カードと法人カードは区別が必要です。<br/><input type="checkbox" name="card_checked" value="yes" required checked={cardChecked} onChange={e=>setCardChecked(e.target.checked)}/> 原本・支払明細を確認し、正しい支払方法を選択しました</label>}
    {autoFields.length>0&&<label style={{display:'block',padding:'12px 10px',border:'1px solid var(--line)',borderRadius:8}}><input type="checkbox" name="ocr_confirmed" value="yes" required checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> 領収書画像と日付・支払先・金額を照合しました（自動入力は候補です）</label>}
-   <button type="submit" className="btn primary" disabled={busy||preparing||reading||!file||!kind||!paymentMethod||(autoFields.length>0&&!confirmed)||(cardHint&&!cardChecked)} style={{width:'100%',minHeight:48}}>{busy?'申請中…':'申請する'}</button>
+   <button type="submit" className="btn primary" disabled={busy||preparing||importing||reading||!file||!kind||!paymentMethod||(autoFields.length>0&&!confirmed)||(cardHint&&!cardChecked)} style={{width:'100%',minHeight:48}}>{busy?'申請中…':queue.length?'この領収書を申請・次へ':'申請する'}</button>
   </div>
   {error&&<p role="alert" className="err">{error}</p>}{success&&<p role="status" className="ok-t">{success}</p>}
  </form>;
 }
+
