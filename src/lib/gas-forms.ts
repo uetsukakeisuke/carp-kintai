@@ -53,12 +53,13 @@ function meta(id,optional){
 function verifyAccess(id,allowExistingLinkReader){
  let next='',owner=false;
  do{
-  const p=drive('files/'+encodeURIComponent(id)+'/permissions?includePermissionsForView=metadata&fields=nextPageToken,permissions(type,role,emailAddress,view,inheritedPermissionsDisabled,allowFileDiscovery)&pageSize=100'+(next?'&pageToken='+encodeURIComponent(next):''),'get');
+  const p=drive('files/'+encodeURIComponent(id)+'/permissions?fields=nextPageToken,permissions(type,role,emailAddress,view,allowFileDiscovery)&pageSize=100'+(next?'&pageToken='+encodeURIComponent(next):''),'get');
   if(!Array.isArray(p.permissions)||!p.permissions.length)throw new Error('権限を確認できません');
   p.permissions.forEach(function(v){
+   // Request only ordinary content permissions. The extra metadata view is not
+   // supported by this Drive API deployment. Unexpected non-default views fail closed.
+   if(v.view!==undefined&&v.view!==null&&v.view!=='')throw new Error('権限ビューを確認できません');
    if(v.type==='user'&&v.role==='owner'&&String(v.emailAddress||'').toLowerCase()===OWNER.toLowerCase()){owner=true;return;}
-   // Only a metadata-only view may be inherited from the broader parent.
-   if(v.view==='metadata'&&v.inheritedPermissionsDisabled===true)return;
    // Owner explicitly allows existing non-discoverable read-only links for payroll Excel and receipt originals.
    // No permission grant or modification is made.
    if(allowExistingLinkReader===true&&v.type==='anyone'&&v.role==='reader'&&v.allowFileDiscovery===false)return;

@@ -40,6 +40,12 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
   const video = useRef<HTMLVideoElement>(null);
 
   const [ready, setReady] = useState(false);
+  const modelAlive=useRef(false), modelSeq=useRef(0);
+  const prepareModel=useCallback(async()=>{
+    const seq=++modelSeq.current;
+    try{await loadFace();if(modelAlive.current&&seq===modelSeq.current)setReady(true);}
+    catch{if(modelAlive.current&&seq===modelSeq.current)setErr('顔の判定の準備ができませんでした。通信を確認し、カメラを再起動してください。');}
+  },[]);
   const [phase, setPhaseState] = useState<Phase>({ t: 'scan' });
   const phaseRef = useRef<Phase>({ t: 'scan' });
   const setPhase = (p: Phase) => { phaseRef.current = p; setPhaseState(p); };
@@ -53,7 +59,7 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
   const [speed, setSpeed] = useState<number | null>(null);
   const lastHint = useRef('');
   const speedAt = useRef(0);
-  const punchInFlight=useRef(false),foundSeq=useRef(0);
+  const punchInFlight=useRef(false),foundSeq=useRef(0),scanInFlight=useRef(false);
   const {snapshot:camera,ref:cameraRef,retry,devices,selectedDevice,selectDevice}=useCameraSession(video,()=>{
     foundSeq.current++;streak.current={id:0,n:0,unknown:0};
     if(!punchInFlight.current)setPhase({t:'scan'});
@@ -63,14 +69,14 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
   // カメラ・顔の判定の準備、画面を消さない
   useEffect(() => {
     let lock: { release: () => Promise<void> } | null = null, alive = true;
-    void loadFace().then(()=>{if(alive)setReady(true);}).catch(()=>{if(alive)setErr('顔の判定の準備ができませんでした。通信を確認して、画面を再読み込みしてください。');});
+    modelAlive.current=true;void prepareModel();
     const wake = async () => { try { const next = await (navigator as unknown as { wakeLock?: { request: (t: string) => Promise<{ release: () => Promise<void> }> } }).wakeLock?.request('screen') ?? null; if(alive){lock?.release().catch(()=>{});lock=next;}else next?.release().catch(()=>{}); } catch { /* 対応していない端末 */ } };
     wake();
     const onVis = () => { if (document.visibilityState === 'visible') wake(); };
     document.addEventListener('visibilitychange', onVis);
     navigator.storage?.persist?.().catch(() => {}); // 登録した顔が消されにくいように
-    return () => { alive = false; lock?.release().catch(() => {}); document.removeEventListener('visibilitychange', onVis); };
-  }, []);
+    return () => { alive = false; modelAlive.current=false;modelSeq.current++;lock?.release().catch(() => {}); document.removeEventListener('visibilitychange', onVis); };
+  }, [prepareModel]);
 
   const back = useCallback((coolId?: number, maxSec = 8) => {
     foundSeq.current++;
@@ -82,7 +88,9 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
   }, []);
 
   const punch = useCallback(async (f: Found, kind: PunchKind, savePhoto=false) => {
-    if(!cameraRef.current?.usable()){back();return;}
+    const active=phaseRef.current;
+    if(active.t!=='found'||active.f!==f)return;
+    if(!cameraRef.current?.fresh()){back();return;}
     if(punchInFlight.current)return; punchInFlight.current=true;
     setPhase({ t: 'loading', name: f.name });
     const photo=photosEnabled&&savePhoto?{jpeg:f.photo??'',source:'camera' as const,notice:PHOTO_NOTICE}:undefined;
@@ -101,7 +109,7 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
     setPhase({t:'loading',name:row.name});
     const [x,prior]=await Promise.all([call(()=>terminalStateAction(row.id)),call(()=>terminalPriorPunchesAction(row.id),4000)]);
     const cur=phaseRef.current;
-    if(seq!==foundSeq.current||cur.t!=='loading'||cur.name!==row.name||!cameraRef.current?.usable(generation))return;
+    if(seq!==foundSeq.current||cur.t!=='loading'||cur.name!==row.name||!cameraRef.current?.fresh(generation))return;
     if(!x.ok&&!row.punches){setPhase({t:'done',text:x.error,bad:true});setTimeout(()=>back(row.id),3000);return;}
     const punches=x.ok?x.punches:row.punches??[],date=x.ok?x.date:row.date??'';
     const review=(!prior.ok||prior.count>0)?{issues:prior.ok?prior.issues:[],count:prior.ok?prior.count:0,pending:prior.ok?prior.pending:0,unavailable:!prior.ok}:undefined;
@@ -111,7 +119,7 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
   // 自動出勤のカウントダウン
   useEffect(() => {
     if (phase.t !== 'found' || phase.countdown === null) return;
-    if(!cameraRef.current?.usable()){back();return;}
+    if(!cameraRef.current?.fresh()){back();return;}
     if (phase.countdown <= 0) { punch(phase.f, 'in'); return; }
     const t = setTimeout(() => { const p = phaseRef.current; if (p.t === 'found' && p.countdown !== null) setPhase({ ...p, countdown: p.countdown - 1 }); }, 1000);
     return () => clearTimeout(t);
@@ -137,13 +145,16 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
     (async () => {
       while (alive) {
         const p = phaseRef.current, v = video.current;
-        if (!v || !cameraRef.current?.usable(generation) || (p.t !== 'scan' && p.t !== 'reg-capture')) { await sleep(200); continue; }
+        if (!v || scanInFlight.current || !cameraRef.current?.fresh(generation) || (p.t !== 'scan' && p.t !== 'reg-capture')) { await sleep(200); continue; }
         let gap = 120;
         const t0 = performance.now();
+        scanInFlight.current=true;
         try {
-          const r = await detectFace(photosEnabled?freezeFaceFrame(v):v, MIN_SIZE,photosEnabled);
-          if (!alive || !cameraRef.current?.usable(generation)) break;
+          const r = await detectFace(freezeFaceFrame(v), MIN_SIZE,photosEnabled);
+          if (!alive || !cameraRef.current?.fresh(generation)) break;
           const cur = phaseRef.current;
+          // A registration/cancel or other UI change invalidates an in-flight frame.
+          if(cur!==p)continue;
           if ('err' in r) {
             streak.current.n = 0;
             const h = r.err === 'many' ? '1人ずつカメラの前に立ってください' : r.err === 'far' ? 'もう少しカメラに近づいてください' : '';
@@ -181,6 +192,7 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
             }
           }
         } catch { gap = 500; }
+        finally { scanInFlight.current=false; }
         await sleep(gap);
       }
     })();
@@ -256,7 +268,7 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
 
       {devices.length>1&&<label className="row" style={{gap:8,justifyContent:'center'}}>使用するカメラ<select className="sel" aria-label="使用するカメラ" disabled={punchInFlight.current} value={selectedDevice} onChange={e=>{back();selectDevice(e.target.value)}}><option value="">自動選択</option>{devices.map(d=><option key={d.id} value={d.id}>{d.label}</option>)}</select></label>}
       <div className="row" style={{gap:8,justifyContent:'center'}}>
-        <button className="btn" type="button" disabled={punchInFlight.current} onClick={()=>{back();retry();}}>カメラを再起動</button>
+        <button className="btn" type="button" disabled={punchInFlight.current} onClick={()=>{back();retry();if(!ready)void prepareModel();}}>カメラを再起動</button>
         {cam!=='on'&&<button className="btn primary" type="button" onClick={onNameMode}>名前を選んで打刻（店長確認）</button>}
       </div>
       {p.t === 'reg-name' && (

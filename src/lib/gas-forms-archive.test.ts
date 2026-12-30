@@ -76,9 +76,12 @@ function mock(){
   if(path.startsWith('files/generateIds'))return {ids:['driveid-'+String(++serial).padStart(10,'0')]};
   if(path.includes('/permissions')){
    if(method!=='get'){permissionWrites.push(path);throw new Error('Do not alter ACLs');}
+   // Production's Drive API returns 400 on the extra metadata-view request and field.
+   if(path.includes('includePermissionsForView')||path.includes('inheritedPermissionsDisabled'))throw new Error('Drive API 400');
    const id=decodeURIComponent(path.split('/')[1]);const n=nodes.get(id);
    if(!n)throw new Error('Drive API 404');
-   return {permissions:n.perm};
+   // Default (content) ACL excludes permissions to additional metadata views.
+   return {permissions:n.perm.filter(v=>v.view!=='metadata')};
   }
   if(method==='post'&&path==='files?fields=id'){
    creates++;
@@ -150,7 +153,7 @@ describe('monthly Drive archive safeguards (GAS generated script, local services
   expect(f.id).toBe('driveid-0000000001');
   expect(m.counts().creates).toBe(1);
  });
- it('existing receipt folder is accepted with metadata-only inherited link',()=>{
+ it('existing receipt folder is accepted when default ACL excludes metadata-only inherited link',()=>{
   const m=mock(),old=m.add('legacy','270110支給分',m.root.id,dirMime,[owner,link]);
   const r=m.add('restricted','領収証',old.id,dirMime,[owner,metadataLink],true);
   expect(m.c.receiptRoot(m.root,m.props,month).id).toBe(r.id);
@@ -211,6 +214,13 @@ describe('monthly Drive archive safeguards (GAS generated script, local services
   expect(()=>m.c.saveOne(m.root,m.props,month)).toThrow('アクセス権');
   expect(m.counts().fetches).toBe(0);
   expect(m.counts().uploads).toBe(0);
+ });
+ it('missing ordinary ACL and unexpected ACL view both stop before fetching a workbook',()=>{
+  const m=mock(),legacy=m.add('legacy','270110支給分',m.root.id,dirMime,[]);
+  expect(()=>m.c.saveDownload(m.root,m.props,excel(m.fileBytes))).toThrow('権限を確認');
+  legacy.perm=[owner,{type:'anyone',role:'reader',allowFileDiscovery:false,view:'unexpected'}];
+  expect(()=>m.c.saveDownload(m.root,m.props,excel(m.fileBytes))).toThrow('権限ビュー');
+  expect(m.counts().fetches).toBe(0);
  });
  it('existing directly shared Excel with unsafe public write is never reused',()=>{
   const m=mock(),legacy=m.add('legacy','270110支給分',m.root.id,dirMime,[owner,link]);
