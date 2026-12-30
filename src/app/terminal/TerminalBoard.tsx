@@ -25,6 +25,7 @@ export function TerminalBoard({ storeName, rows, managers, photosEnabled = false
   const router = useRouter();
   const selectedId=useRef<number|null>(null);
   const [sel, setSel] = useState<Row | null>(null);
+  const [activity,setActivity]=useState(0);
   const [pin, setPin] = useState('');
   const [punches, setPunches] = useState<{ kind: PunchKind; minute: number }[] | null>(null);
   const [day, setDay] = useState(''); // その打刻の勤務日（休憩を打刻する日かどうか）
@@ -41,13 +42,13 @@ export function TerminalBoard({ storeName, rows, managers, photosEnabled = false
   const [mode, setMode] = useState<'face' | 'name' | null>(null);
   useEffect(() => { let m: string | null = null; try { m = localStorage.getItem('kintai-terminal-mode'); } catch {} setMode(m === 'name' ? 'name' : 'face'); }, []);
   const faceRows = useMemo(() => rows.map((r) => ({ id: r.id, name: r.name, date: r.date, punches: r.punches })), [rows]);
-  const changeMode = (m: 'face' | 'name') => { setMode(m); try { localStorage.setItem('kintai-terminal-mode', m); } catch {} };
+  const changeMode = (m: 'face' | 'name') => { if(admin||sel)return;setMode(m); try { localStorage.setItem('kintai-terminal-mode', m); } catch {} };
   const [mgr, setMgr] = useState<number>(managers[0]?.id ?? 0);
 
   // 最新の状態にし続ける（1分ごと）。入力中は止める。
   useEffect(() => { if (sel || admin) return; const t = setInterval(() => router.refresh(), 60000); return () => clearInterval(t); }, [sel, admin, router]);
-  // 放置されたら閉じる（他の人が続けて押さないように）
-  useEffect(() => { if (!sel) return; const t = setTimeout(() => close(), 45000); return () => clearTimeout(t); }, [sel, punches]); // eslint-disable-line
+  // 最後の操作から45秒放置されたら閉じる（本人が操作中のときは閉じない）。
+  useEffect(() => { if (!sel) return; const t = setTimeout(() => close(), 45000); return () => clearTimeout(t); }, [sel, punches, activity]); // eslint-disable-line
 
   const close = () => { selectedId.current=null;setSel(null); setPin(''); setPunches(null); setErr(''); setFaceKind(null); setCodeKind(null); setPriorReview(null); };
   // 名前を押したら、その人の今日の状態を読み込む
@@ -97,7 +98,7 @@ export function TerminalBoard({ storeName, rows, managers, photosEnabled = false
         <a href="#" onClick={(e) => { e.preventDefault(); changeMode('name'); }} aria-current={mode === 'name' ? 'page' : undefined}>名前を選ぶ</a>
       </div>
       <Clock />
-      {mode === 'face' && <FacePass photosEnabled={photosEnabled} rows={faceRows} onPunched={() => router.refresh()} onNameMode={() => changeMode('name')} />}
+      {mode === 'face' && !admin && <FacePass photosEnabled={photosEnabled} rows={faceRows} onPunched={() => router.refresh()} onNameMode={() => changeMode('name')} />}
       {mode === 'name' && <>
       <p className="sub" style={{ textAlign: 'center', marginTop: 0 }}>自分の名前を押して打刻してください（退勤以外は打刻コード4桁が必要です）。</p>
       <div className="termgrid">
@@ -112,7 +113,7 @@ export function TerminalBoard({ storeName, rows, managers, photosEnabled = false
       </>}
       {sel && (
         <div className="scrim" onClick={(e) => e.target === e.currentTarget && close()}>
-          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="tm">
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="tm" onClickCapture={()=>setActivity(Date.now())} onKeyDownCapture={()=>setActivity(Date.now())}>
             <h3 id="tm">{sel.name}さん</h3>
             {priorReview ? <PriorPunchReview issues={priorReview.issues} count={priorReview.count} pending={priorReview.pending} unavailable={priorReview.unavailable} onClose={close} onContinue={()=>doPunch(priorReview.kind,priorReview.face)}/> : punches === null ? (
               <p className="sub" style={{ textAlign: 'center' }}>読み込んでいます…</p>

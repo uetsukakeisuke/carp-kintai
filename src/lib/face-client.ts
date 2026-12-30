@@ -85,7 +85,6 @@ export const FACE_ERR: Record<string, string> = {
  * その顔の周りを切り出して特徴を計算する（毎回まるごと計算しないので速い）。
  */
 export type Detected = { d: number[]; size: number; photo?: string } | { err: 'noface' | 'many' } | { err: 'far'; size: number };
-let crop: HTMLCanvasElement | null = null;
 export async function detectFace(src: HTMLVideoElement | HTMLCanvasElement, minSize = 0, capturePhoto = false): Promise<Detected> {
   const fa = await loadFace();
   const W = src instanceof HTMLVideoElement ? src.videoWidth : src.width;
@@ -100,7 +99,9 @@ export async function detectFace(src: HTMLVideoElement | HTMLCanvasElement, minS
   const m = b.width * 0.4;
   const x = Math.max(0, b.x - m), y = Math.max(0, b.y - m), w = Math.min(W - x, b.width + m * 2), h = Math.min(H - y, b.height + m * 2);
   const sc = Math.min(1, 256 / Math.max(w, h));
-  crop = crop ?? document.createElement('canvas');
+  // Separate immutable crop per detection: previous terminal scan may still be
+  // settling when the view is re-entered. Never share the mutable face crop.
+  const crop = document.createElement('canvas');
   crop.width = Math.round(w * sc); crop.height = Math.round(h * sc);
   crop.getContext('2d')!.drawImage(src, x, y, w, h, 0, 0, crop.width, crop.height);
   const det = await fa.detectSingleFace(crop, new fa.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.4 })).withFaceLandmarks(true).withFaceDescriptor();

@@ -1,7 +1,7 @@
 import Link from '@/components/IntentLink';
 import { headers } from 'next/headers';
 import { listStaff } from '@/lib/data';
-import { payslipMonths, payslipsForMonth, payslipById, recentImports, getImportSecret, slipPins } from '@/lib/payslips';
+import { payslipMonths, payslipsForMonth, payslipById, recentImports, getImportSecret } from '@/lib/payslips';
 import { requireManager } from '@/lib/auth';
 import { gasScript } from '@/lib/gas-script';
 import { PayslipView } from '@/components/PayslipView';
@@ -12,7 +12,7 @@ const yen = (n: number) => '¥' + Math.round(n).toLocaleString('ja-JP');
 const dt = (d: Date) => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(d);
 
 export default async function PayslipAdminPage({ searchParams }: { searchParams: Promise<{ ym?: string; id?: string }> }) {
-  const me = await requireManager(); // ページでも必ず確かめる（画面の枠の確認と並行して描かれるため）
+  await requireManager(); // ページでも必ず確かめる（画面の枠の確認と並行して描かれるため）
   const sp = await searchParams;
   if (sp.id) {
     const slip = await payslipById(Number(sp.id));
@@ -26,8 +26,8 @@ export default async function PayslipAdminPage({ searchParams }: { searchParams:
   }
   // 月が決まっていれば、明細の一覧も同時に聞く
   const asked = /^\d{4}-\d{2}$/.test(sp.ym ?? '') ? sp.ym! : null;
-  const [months, imports, staff, secret, pins, askedSlips] = await Promise.all([
-    payslipMonths(), recentImports(), listStaff(), getImportSecret(true), me.role === 'admin' ? slipPins() : Promise.resolve([]),
+  const [months, imports, staff, secret, askedSlips] = await Promise.all([
+    payslipMonths(), recentImports(), listStaff(), getImportSecret(true),
     asked ? payslipsForMonth(Number(asked.slice(0, 4)), Number(asked.slice(5, 7))) : Promise.resolve(null),
   ]);
   const sel = asked ?? (months[0] ? `${months[0].work_year}-${String(months[0].work_month).padStart(2, '0')}` : null);
@@ -87,22 +87,6 @@ export default async function PayslipAdminPage({ searchParams }: { searchParams:
           </section>
         )}
       </div>
-
-      {me.role === 'admin' && (
-        <details className="card ex-setup pinlist" style={{ marginTop: 12 }}>
-          <summary><b>全員の明細の暗証番号</b><span className="sub">（管理者だけに表示）</span></summary>
-          <div className="pins">
-            {pins.map((x) => (
-              <div key={x.id} className="pinrow">
-                <span>{x.name}</span>
-                {x.slip_pin ? <b className="num">{x.slip_pin}</b> : x.has_pin ? <span className="sub">不明（消して決め直してもらう）</span> : <span className="sub">未設定</span>}
-                {x.locked && <span className="flag f-late">ロック中</span>}
-              </div>
-            ))}
-          </div>
-          <p className="sub" style={{ margin: '8px 0 0' }}>本人が初めて「明細」を開いたときに決めた番号です。消すときは「スタッフ・時給 → 編集 → 明細の暗証番号を消す」。</p>
-        </details>
-      )}
 
       <details className="card ex-setup" style={{ marginTop: 12 }} open={!lastGmail}>
         <summary><b>Gmail から自動で取り込む</b>{lastGmail ? <span className="ok-t">（連携済み）</span> : <span className="sub">（はじめに1回だけ・5分ほど）</span>}</summary>
