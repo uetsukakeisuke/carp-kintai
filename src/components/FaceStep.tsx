@@ -21,11 +21,14 @@ export function FaceStep({ staffId, onResult, photosEnabled = false }: { staffId
       const f = getLocalFace(staffId);
       if (!f) return onResult({ r: 'skipped' });
       const dist = faceDistance(d, f.d);
-      return onResult({ r: dist < FACE_THRESHOLD ? 'ok' : 'mismatch', dist, photo });
+      return onResult({ r: dist >= FACE_THRESHOLD ? 'mismatch' : source === 'file' ? 'file' : f.re ? 'reregistered' : 'ok', dist, photo });
     }
     saveLocalFace(staffId, d);
-    onResult({ r: mode === 'register' ? 'registered' : 'reregistered', photo });
+    onResult({ r: mode === 'reregister' ? 'reregistered' : source === 'file' ? 'file' : 'registered', photo });
   };
+
+  // 登録済みの人は、顔が合った時点で撮影ボタンなしで進む
+  const matches = (d: number[]) => { const f = getLocalFace(staffId); return !!f && faceDistance(d, f.d) < FACE_THRESHOLD; };
 
   if (!ready) {
     return (
@@ -49,8 +52,8 @@ export function FaceStep({ staffId, onResult, photosEnabled = false }: { staffId
   }
   return (
     <>
-      <p className="meta" style={{ margin: 0 }}>{mode === 'check' ? savePhoto?'本人確認のため顔をカメラに向けてください。照合した写真を保存します。':'本人確認のため顔をカメラに向けてください。写真は保存されません。' : '登録する顔を写してください（本人だけが写るように）。'}</p>
-      <FaceCapture key={mode} capturePhoto={savePhoto} onDone={done} onSkip={() => onResult({ r: 'skipped' })} skipLabel="顔なしで打刻（店長確認）" />
+      <p className="meta" style={{ margin: 0 }}>{mode === 'check' ? savePhoto?'顔を映すと自動で打刻します。照合した写真を保存します。':'顔を映すと自動で打刻します。写真は保存されません。' : '登録する顔を写してください（本人だけが写るように）。'}</p>
+      <FaceCapture key={mode} autoMatch={mode === 'check' ? matches : undefined} capturePhoto={savePhoto} onDone={done} onSkip={() => onResult({ r: 'skipped' })} skipLabel="顔なしで打刻（店長確認）" />
       {mode === 'check' && (
         <p className="sub" style={{ textAlign: 'center', margin: 0 }}>
           うまく照合できないときは <button type="button" className="linkbtn" onClick={() => { setMode('reregister'); setSavePhoto(false); setAgree(false); setReady(false); }}>この端末の顔を登録し直す</button>

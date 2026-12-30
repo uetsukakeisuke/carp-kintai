@@ -3,7 +3,7 @@ import { describePunchFace, faceEventText, needsFaceReview, faceReviewEntries } 
 import { findAnomalies } from './anomaly';
 const base={kind:'in' as const,minute:540,via:'mobile',staff_id:1,work_date:'2026-12-20',id:1};
 describe('管理者の打刻ごとの顔照合表示',()=>{
- it.each([['ok','照合一致',false],['mismatch','照合不一致',true],['skipped','照合未実施',true],['registered','端末で初回登録',false],['reregistered','端末で再登録',true],[null,'照合結果の記録なし',false]] as const)('結果 %s を正しく区別し写真の閲覧を約束しない',(face,label,needsReview)=>{
+ it.each([['ok','照合一致',false],['mismatch','照合不一致',true],['skipped','照合未実施',true],['registered','端末で初回登録',false],['reregistered','端末で再登録',true],['file','画像ファイルで確認',true],[null,'照合結果の記録なし',false]] as const)('結果 %s を正しく区別し写真の閲覧を約束しない',(face,label,needsReview)=>{
   expect(describePunchFace({...base,face})).toMatchObject({label,needsReview,event:'出勤',time:'9:00',route:'個人画面'});
   expect(describePunchFace({...base,face}).photo).toContain('保存していません');
  });

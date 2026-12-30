@@ -16,6 +16,7 @@ import { call } from '@/lib/call';
 import type { FacePunchResult } from '@/lib/punch-photo';
 import { FaceStep } from '@/components/FaceStep';
 import { loadFace } from '@/lib/face-client';
+import { getLocalFace, settleLocalFace } from '@/lib/face-local';
 import { FacePass } from './FacePass';
 
 const hm = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;
@@ -31,6 +32,7 @@ export function TerminalBoard({ storeName, rows, managers, photosEnabled = false
   const [day, setDay] = useState(''); // その打刻の勤務日（休憩を打刻する日かどうか）
   const [faceKind, setFaceKind] = useState<PunchKind | null>(null);
   const [priorReview,setPriorReview]=useState<{kind:PunchKind;face:FacePunchResult;issues:PriorIssue[];count:number;pending:number;unavailable:boolean}|null>(null);
+  const [faceDone, setFaceDone] = useState<FacePunchResult | null>(null); // 顔は済み。打刻コードを入れると進む
   const [codeKind, setCodeKind] = useState<PunchKind | null>(null); // 打刻コードを入れている打刻
   // 店舗端末では顔認証の準備を最初にしておく
   useEffect(() => { const t = setTimeout(() => loadFace().catch(() => {}), 2000); return () => clearTimeout(t); }, []);
@@ -50,7 +52,7 @@ export function TerminalBoard({ storeName, rows, managers, photosEnabled = false
   // 最後の操作から45秒放置されたら閉じる（本人が操作中のときは閉じない）。
   useEffect(() => { if (!sel) return; const t = setTimeout(() => close(), 45000); return () => clearTimeout(t); }, [sel, punches, activity]); // eslint-disable-line
 
-  const close = () => { selectedId.current=null;setSel(null); setPin(''); setPunches(null); setErr(''); setFaceKind(null); setCodeKind(null); setPriorReview(null); };
+  const close = () => { selectedId.current=null;setSel(null); setPin(''); setPunches(null); setErr(''); setFaceKind(null); setCodeKind(null); setPriorReview(null); setFaceDone(null); };
   // 名前を押したら、その人の今日の状態を読み込む
   const open = (r: Row) => {
     selectedId.current=r.id;setSel(r); setErr('');
@@ -61,31 +63,35 @@ export function TerminalBoard({ storeName, rows, managers, photosEnabled = false
       setDay(x.date); setPunches(x.punches);
     });
   };
-  // 退勤はそのまま顔の確認へ。それ以外は打刻コードを入れてから
-  const punch = (k: PunchKind) => { setErr(''); setPin(''); if (k === 'out') setFaceKind(k); else setCodeKind(k); };
+  // 退勤と、この端末に顔を登録済みの人は、そのまま顔の確認へ。それ以外は打刻コードを入れてから
+  const punch = (k: PunchKind) => { setErr(''); setPin(''); setFaceDone(null); if (k === 'out' || (sel && getLocalFace(sel.id))) setFaceKind(k); else setCodeKind(k); };
   const check = (v: string) => start(async () => {
     setErr('');
     const r = await call(() => checkPunchCodeAction(v));
     if (!r.ok) { setErr(r.error); setPin(''); return; }
+    if (faceDone && codeKind) { reviewBeforePunch(codeKind, faceDone, v); return; }
     setFaceKind(codeKind); setCodeKind(null);
   });
-  const doPunch = (k: PunchKind, f: FacePunchResult) => start(async () => {
+  const doPunch = (k: PunchKind, f: FacePunchResult, code = pin) => start(async () => {
     setPriorReview(null);
-    const r = await call(() => terminalPunchAction(sel!.id, pin, k, f));
+    const r = await call(() => terminalPunchAction(sel!.id, code, k, f));
+    if (r.ok && f.r === 'reregistered') settleLocalFace(sel!.id);
     const name = sel!.name;
     close();
     toast(r.ok ? `${name}さん ${r.message}` : r.error);
     router.refresh();
   });
 
-  const reviewBeforePunch=(k:PunchKind,f:FacePunchResult)=>start(async()=>{
+  const reviewBeforePunch=(k:PunchKind,f:FacePunchResult,code=pin)=>start(async()=>{
     const id=sel?.id;if(!id)return;
+    // 顔が合わない・顔なしのときは、打刻コードを入れてから記録する
+    if(k!=='out'&&!code&&f.r!=='ok'){setFaceDone(f);setFaceKind(null);setCodeKind(k);return;}
     const r=await call(()=>terminalPriorPunchesAction(id),4000);
     if(selectedId.current!==id)return;
     if(!r.ok||r.count){
       setPriorReview({kind:k,face:f,issues:r.ok?r.issues:[],count:r.ok?r.count:0,pending:r.ok?r.pending:0,unavailable:!r.ok});return;
     }
-    doPunch(k,f);
+    doPunch(k,f,code);
   });
   return (
     <main className="wrap" style={{ paddingTop: 16 }}>

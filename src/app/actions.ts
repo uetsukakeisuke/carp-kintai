@@ -63,7 +63,7 @@ function punchMessage(kind: PunchKind, minute: number) {
 const CODE_ERR = '打刻コードが違います。もう一度入力してください。';
 // 顔の確認は端末の中で行い、結果だけを受け取る
 type FaceIn = { r?: string; dist?: number; photo?: unknown } | undefined;
-const FACE_VALUES = ['ok', 'mismatch', 'skipped', 'registered', 'reregistered'];
+const FACE_VALUES = ['ok', 'mismatch', 'skipped', 'registered', 'reregistered', 'file'];
 function faceOf(f: FaceIn): { face: string; distance: number | null } | null {
   if (!f || !FACE_VALUES.includes(String(f.r))) return null;
   const d = Number(f.dist);
@@ -72,7 +72,8 @@ function faceOf(f: FaceIn): { face: string; distance: number | null } | null {
 function faceNote(f: { face: string } | null) {
   if (!f) return '';
   return ({ ok: '（本人確認OK）', registered: '（この端末に顔を登録しました）', mismatch: '（顔が一致しなかったため、店長の確認待ちになります）',
-    skipped: '（顔なしのため、店長の確認待ちになります）', reregistered: '（顔を登録し直しました。店長の確認待ちになります）' } as Record<string, string>)[f.face] ?? '';
+    skipped: '（顔なしのため、店長の確認待ちになります）', reregistered: '（顔を登録し直しました。店長の確認待ちになります）',
+    file: '（画像ファイルで確認したため、店長の確認待ちになります）' } as Record<string, string>)[f.face] ?? '';
 }
 /** 打刻コードだけ先に確かめる（顔の撮影の前に） */
 export async function checkPunchCodeAction(code: string): Promise<Result> {
@@ -103,8 +104,9 @@ async function priorPunchNote(staffId:number,date:string){
 export async function punchAction(kind: PunchKind, code: string, face?: FaceIn): Promise<Result> {
   const u = await requireUser();
   if (!KINDS.includes(kind)) return { ok: false, error: '打刻の種類が正しくありません' };
-  if (kind !== 'out' && !punchCodeOk(code)) return { ok: false, error: CODE_ERR }; // 退勤は打刻コード不要
   const f = faceOf(face);
+  // 退勤と、カメラで本人と確認できた打刻は、打刻コード不要
+  if (kind !== 'out' && f?.face !== 'ok' && !punchCodeOk(code)) return { ok: false, error: CODE_ERR };
   const r = await recordPunch(u.id, kind, 'mobile', f, face?.photo);
   revalidatePath('/me');
   return r.ok ? { ok: true, message: punchMessage(kind, r.minute) + faceNote(f) + (r.photoSaved===true ? '（確認写真を保存しました）' : r.photoSaved===false ? '（打刻は記録済み・写真は保存できませんでした）' : '') + (r.replacedProvisional ? '。8時間の勤務上限で仮退勤処理されていました。今回の実際の退勤を記録しました' : '') + (await Promise.all([workDeviationNote(u.id,r.date,r.minute),priorPunchNote(u.id,r.date)])).join('') } : r;
@@ -122,8 +124,8 @@ export async function terminalPunchAction(staffId: number, code: string, kind: P
   if (!t) return { ok: false, error: 'この端末は店舗端末として設定されていません' };
   if (!KINDS.includes(kind)) return { ok: false, error: '打刻の種類が正しくありません' };
   const f = faceOf(face);
-  // 退勤と、顔パスで本人と確認できた打刻は、打刻コード不要
-  if (kind !== 'out' && f?.face !== 'ok' && !punchCodeOk(code)) return { ok: false, error: CODE_ERR };
+  // 退勤と、顔パスで本人と確認できた打刻は、打刻コード不要。登録し直した人は登録のときにコードを確かめ済み（店長の確認待ちになる）
+  if (kind !== 'out' && f?.face !== 'ok' && f?.face !== 'reregistered' && !punchCodeOk(code)) return { ok: false, error: CODE_ERR };
   const [s] = await sql<{ id: number }[]>`select id from staff where id = ${Number(staffId)} and active`;
   if (!s) return { ok: false, error: 'このスタッフは利用できません' };
   const r = await recordPunch(Number(staffId), kind, 'terminal', f, face?.photo);

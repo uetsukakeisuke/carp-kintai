@@ -93,7 +93,7 @@ export async function recordPunch(staffId: number, kind: PunchKind, via: 'mobile
     if (replacedProvisional) await tx`update punches set voided = true, correction_reason = '本人の実際の退勤打刻で置き換え' where id = ${last.id} and via = 'auto' and original_minute is null and not voided`;
     const [inserted] = await tx<{id:string}[]>`insert into punches (staff_id, store_id, work_date, kind, minute, via, face, face_distance) values (${staffId}, ${st?.store_id ?? null}, ${day.date}, ${kind}, ${day.minute}, ${via}, ${face?.face ?? null}, ${face?.distance ?? null}) returning id`;
     let photoSaved: boolean | undefined;
-    if(photo!==undefined && face && ['ok','mismatch','registered','reregistered'].includes(face.face)){
+    if(photo!==undefined && face && ['ok','mismatch','registered','reregistered','file'].includes(face.face)){
       // Evidence must belong to the same new punch. Failure must not lose the time record.
       try { photoSaved=await tx.savepoint(async sp=>storePunchPhoto(sp as unknown as postgres.Sql,inserted.id,photo)); } catch { photoSaved=false; }
     }

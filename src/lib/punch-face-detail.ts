@@ -16,7 +16,7 @@ const routes: Record<string,string> = {
   mobile:'個人画面', terminal:'店舗端末', admin:'管理者の入力・修正', correction:'修正申請の承認', auto:'自動退勤',
 };
 export function needsFaceReview(face?:string|null) {
-  return face==='mismatch'||face==='skipped'||face==='reregistered';
+  return face==='mismatch'||face==='skipped'||face==='reregistered'||face==='file';
 }
 /** サーバーに記録された結果だけを表示。写真・照合失敗の個別理由を推測しない。 */
 export function describePunchFace(p:PunchFaceInput) {
@@ -26,6 +26,7 @@ export function describePunchFace(p:PunchFaceInput) {
     case 'ok':return {...common,label:'照合一致',reason:'端末から登録された顔と一致したという照合結果が届いています。'};
     case 'mismatch':return {...common,label:'照合不一致',reason:'端末から登録された顔と一致しなかったという結果が届いています。不一致の個別原因は記録されていません。'};
     case 'skipped':return {...common,label:'照合未実施',reason:'顔の照合をせずに打刻したという記録です。撮影を試したか、照合を省略した理由は記録されていません。'};
+    case 'file':return {...common,label:'画像ファイルで確認',reason:'カメラの映像ではなく、選んだ画像ファイルで顔を確認・登録したという結果が届いています。その場で本人が写ったものかはわかりません。'};
     case 'registered':return {...common,label:'端末で初回登録',reason:'端末から初回の顔登録という結果が届いています。既存の顔と照合した記録ではありません。'};
     case 'reregistered':return {...common,label:'端末で再登録',reason:'端末から顔の再登録という結果が届いています。再登録前の顔と一致を確認した記録ではありません。'};
     default:{

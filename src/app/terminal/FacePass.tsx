@@ -7,7 +7,7 @@ import { terminalStateAction, terminalPunchAction, checkPunchCodeAction } from '
 import { allowedActualPunches } from '@/lib/work-rules';
 import { lastKind, shownPunches, type PunchKind } from '@/lib/calc';
 import { detectFace, loadFace, faceBackend, freezeFaceFrame } from '@/lib/face-client';
-import { identify, saveLocalFace, PASS_THRESHOLD } from '@/lib/face-local';
+import { getLocalFace, identify, saveLocalFace, settleLocalFace, PASS_THRESHOLD } from '@/lib/face-local';
 import { Keypad } from '@/components/Keypad';
 import { PUNCH_LABEL } from '@/components/PunchLog';
 import { call } from '@/lib/call';
@@ -107,10 +107,10 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
     if(phaseRef.current!==active){punchInFlight.current=false;return;}
     setPhase({ t: 'loading', name: f.name });
     const photo=photosEnabled&&savePhoto?{jpeg:f.photo??'',source:'camera' as const,notice:PHOTO_NOTICE}:undefined;
-    const r = await call(() => terminalPunchAction(f.id, f.code, kind, f.registered ? { r: 'registered',photo } : { r: 'ok', dist: f.dist ?? undefined,photo }));
+    const r = await call(() => terminalPunchAction(f.id, f.code, kind, getLocalFace(f.id)?.re ? { r: 'reregistered', dist: f.dist ?? undefined, photo } : f.registered ? { r: 'registered',photo } : { r: 'ok', dist: f.dist ?? undefined,photo }));
     punchInFlight.current=false;
     setPhase({ t: 'done', text: r.ok ? `${f.name}さん　${r.message}` : r.error, bad: !r.ok });
-    if (r.ok) onPunched();
+    if (r.ok) { settleLocalFace(f.id); onPunched(); }
     // 打刻した人は、前に立ち続けていても2秒たてば（離れて戻ればすぐ）また画面を出す
     setTimeout(() => { if (phaseRef.current.t === 'done') back(f.id, 2); }, 1500);
   }, [back, onPunched,photosEnabled]);

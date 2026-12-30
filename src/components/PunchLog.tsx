@@ -26,6 +26,7 @@ export function PunchLog({ punches }: { punches: { kind: PunchKind; minute: numb
           <span className="lk">{PUNCH_LABEL[p.kind]}</span><span className="num">{hm(p.minute)}</span>
           {p.face === 'mismatch' ? <span className="flag f-late" title="顔が登録と一致しませんでした">顔 要確認</span>
             : p.face === 'skipped' ? <span className="flag f-ot" title="顔の確認なしで打刻されました">顔なし</span>
+            : p.face === 'file' ? <span className="flag f-ot" title="カメラではなく画像ファイルで顔を確認しました">画像で確認</span>
             : p.face === 'reregistered' ? <span className="flag f-ot" title="打刻した端末で顔を登録し直しました">顔を再登録</span>
             : p.face === 'registered' ? <span className="flag" title="打刻した端末ではじめて顔を登録しました">顔を登録</span> : null}
           {p.via === 'auto' ? <span className="flag f-late" title={p.correction_reason ?? '自動で退勤'}>自動退勤</span>

@@ -5,6 +5,7 @@ import { punchAction, checkPunchCodeAction } from '@/app/actions';
 import type { FacePunchResult } from '@/lib/punch-photo';
 import { FaceStep } from '@/components/FaceStep';
 import { loadFace } from '@/lib/face-client';
+import { getLocalFace, settleLocalFace } from '@/lib/face-local';
 import type { PunchKind } from '@/lib/calc';
 import { useToast } from '@/components/Toast';
 import { PunchButtons } from '@/components/PunchButtons';
@@ -34,6 +35,7 @@ export function PunchPanel({ allowed, reClockIn, breaks, staffId, face = true, p
     document.addEventListener('visibilitychange',vis);
     return()=>{alive=false;document.removeEventListener('visibilitychange',vis);};
   },[]);
+  const [faceDone, setFaceDone] = useState<FacePunchResult | null>(null); // 顔は済み。打刻コードを入れると記録する
   const [faceStep, setFaceStep] = useState<string | null>(null); // 打刻コードが正しかったら顔の撮影へ
   // 顔認証の準備を先にしておく（初回は数秒かかるため）
   useEffect(() => { if (face) { const t = setTimeout(() => loadFace().catch(() => {}), 1500); return () => clearTimeout(t); } }, [face]);
@@ -45,17 +47,21 @@ export function PunchPanel({ allowed, reClockIn, breaks, staffId, face = true, p
     return () => document.removeEventListener('visibilitychange', f);
   }, [router]);
 
-  const close = () => { setKind(null); setCode(''); setErr(''); setFaceStep(null); };
+  const close = () => { setKind(null); setCode(''); setErr(''); setFaceStep(null); setFaceDone(null); };
   // 打刻コード（全員 1111）を入れると記録する
   const record = (v: string, f?: FacePunchResult, explicitKind?:PunchKind) => start(async () => {
-    const r = await call(() => punchAction(explicitKind??kind!, v, f));
-    if (!r.ok) { setErr(r.error); setCode(''); setFaceStep(null); return; }
+    const k = explicitKind ?? kind!;
+    // 顔が合えば打刻コードは不要。合わない・顔なし・登録し直しは、打刻コードを入れてから記録する
+    if (k !== 'out' && !v && f?.r !== 'ok') { setFaceDone(f ?? null); setFaceStep(null); setCode(''); setErr(''); return; }
+    const r = await call(() => punchAction(k, v, f));
+    if (!r.ok) { setErr(r.error); setCode(''); setFaceStep(null); if (f) setFaceDone(f); return; }
+    if (f?.r === 'reregistered') settleLocalFace(staffId);
     close();
     void call(()=>myPriorPunchesAction()).then(x=>{if(x.ok)setPrior(x.issues);});
     toast(r.message ?? '記録しました'); // 新しい画面は打刻の返事と一緒に届く
   });
   const submit = (v: string) => {
-    if (!face) return record(v);
+    if (!face || faceDone) return record(v, faceDone ?? undefined);
     start(async () => {
       const r = await call(() => checkPunchCodeAction(v));
       if (!r.ok) { setErr(r.error); setCode(''); return; }
@@ -64,8 +70,9 @@ export function PunchPanel({ allowed, reClockIn, breaks, staffId, face = true, p
   };
 
   const beginPunch=(k:PunchKind)=>{
-    setReview(null);setErr('');setCode('');setKind(k);
-    if(k==='out'){if(face)setFaceStep('');else record('',undefined,k);}
+    setReview(null);setErr('');setCode('');setFaceDone(null);setKind(k);
+    // 退勤と、この端末に顔を登録済みの人は、すぐカメラへ
+    if(k==='out'||(face&&getLocalFace(staffId))){if(face)setFaceStep('');else record('',undefined,k);}
   };
   const checkPrior=async(k:PunchKind)=>{
     if(checkingPrior||pending)return;
@@ -97,7 +104,7 @@ export function PunchPanel({ allowed, reClockIn, breaks, staffId, face = true, p
               </>
             ) : (
               <>
-                <p className="meta">打刻コード（4桁）を入れると{face ? '、顔の確認に進みます' : '記録します'}。{kind === 'out' && '間違えて退勤しても、あとで「もう一度出勤」できます。'}</p>
+                <p className="meta">打刻コード（4桁）を入れると{face && !faceDone ? '、顔の確認に進みます' : '記録します'}。{kind === 'out' && '間違えて退勤しても、あとで「もう一度出勤」できます。'}</p>
                 <Keypad value={code} onChange={setCode} onDone={submit} disabled={pending} />
               </>
             )}

@@ -672,7 +672,9 @@ td.c.mis .mchip { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--warn) }
 .fp-count b { font-size: 44px; margin-right: 4px; display: inline-block; min-width: 1ch }
 .fp-done { font-size: 20px; line-height: 1.5 }
 .fp-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: 100% }
-.fp-btns .pbtn { min-height: 84px; font-size: 20px }
+.fp-btns .pbtn { min-height: 84px; font-size: 20px; width: 100% }
+.fp-btns > :only-child { grid-column: 1 / -1 }
+.fp-btns > :only-child .pbtn { font-size: 26px }
 .btn.big { min-height: 52px; font-size: 16px; padding: 0 18px }
 .fp-panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px }
 .fp-foot { justify-content: center; gap: 8px }
