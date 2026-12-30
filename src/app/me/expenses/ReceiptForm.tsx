@@ -10,21 +10,22 @@ export function ReceiptForm({today}:{today:string}){
  const [values,setValues]=useState({date:today,payee:'',amount:''});
  const [paymentMethod,setPaymentMethod]=useState('');
  const [cardHint,setCardHint]=useState(false),[cardChecked,setCardChecked]=useState(false);
+ const [rotation,setRotation]=useState(0);
  const [readStatus,setReadStatus]=useState(''),[reading,setReading]=useState(false),[autoFields,setAutoFields]=useState<string[]>([]),[confirmed,setConfirmed]=useState(false);
  const edited=useRef(new Set<'date'|'payee'|'amount'>()),autofill=useRef(new Set<'date'|'payee'|'amount'>()),ocr=useRef<AbortController|null>(null);
  const change=(field:'date'|'payee'|'amount',value:string)=>{edited.current.add(field);setValues(v=>({...v,[field]:value}));setConfirmed(false)};
  useEffect(()=>()=>ocr.current?.abort(),[]);
  const stopOcr=()=>{ocr.current?.abort();ocr.current=null;setReading(false);setReadStatus('読み取りを中止しました。手入力できます。')};
- const startOcr=async(img:File)=>{
+ const startOcr=async(img:File,angle?:number)=>{
   const job=new AbortController();ocr.current=job;setReading(true);setReadStatus('領収書を読み取っています…');
-  const timer=setTimeout(()=>{if(ocr.current===job){stopOcr();setReadStatus('読み取りに時間がかかっています。手入力するか撮り直してください。')}},45000);
-  try{const {recognizeReceipt}=await import('@/lib/receipt-ocr-browser');const r=await recognizeReceipt(img,today,job.signal,msg=>{if(ocr.current===job&&!job.signal.aborted)setReadStatus(msg)});
+  const timer=setTimeout(()=>{if(ocr.current===job){stopOcr();setReadStatus('読み取りに時間がかかっています。手入力するか撮り直してください。')}},120000);
+  try{const {recognizeReceipt}=await import('@/lib/receipt-ocr-browser');const r=await recognizeReceipt(img,today,job.signal,msg=>{if(ocr.current===job&&!job.signal.aborted)setReadStatus(msg)},angle);
    if(ocr.current!==job||job.signal.aborted)return;
    const patch:Partial<typeof values>={};const labels:string[]=[];
    if(r.date&&!edited.current.has('date')){patch.date=r.date;labels.push('日付');autofill.current.add('date')}
    if(r.payee&&!edited.current.has('payee')){patch.payee=r.payee;labels.push('支払先');autofill.current.add('payee')}
    if(r.amount!==undefined&&!edited.current.has('amount')){patch.amount=String(r.amount);labels.push('金額');autofill.current.add('amount')}
-   setValues(v=>({...v,...patch}));setAutoFields(labels);setConfirmed(false);setCardHint(!!r.cardPaymentHint);setCardChecked(false);
+   setValues(v=>({...v,...patch}));if(r.rotation!==undefined)setRotation(r.rotation);setAutoFields(labels);setConfirmed(false);setCardHint(v=>v||!!r.cardPaymentHint);setCardChecked(false);
    setReadStatus((labels.length?labels.join('・')+'の候補を入力しました。原本と照合してください。':'自動入力できる新しい候補がありません。')+(r.warnings.length?' '+r.warnings.join('。')+'。':''));
   }catch{if(ocr.current===job&&!job.signal.aborted)setReadStatus('画像から文字を読み取れませんでした。手入力できます。')}finally{clearTimeout(timer);if(ocr.current===job){ocr.current=null;setReading(false)}}
  };
@@ -46,16 +47,22 @@ export function ReceiptForm({today}:{today:string}){
   const seq=++previewSeq.current;
   ocr.current?.abort();ocr.current=null;setReading(false);setReadStatus('');setAutoFields([]);setConfirmed(false);setCardHint(false);setCardChecked(false);
   const clear:Partial<typeof values>={};for(const k of autofill.current)if(!edited.current.has(k))clear[k]=k==='date'?today:'';autofill.current.clear();setValues(v=>({...v,...clear}));
-  setError('');setFile(null);setPreview('');setActive(f);
+  setError('');setFile(null);setPreview('');setRotation(0);setActive(f);
   setPreparing(true);
   try{const img=f.size<=4000000&&['image/jpeg','image/png','image/webp'].includes(f.type)?f:await shrinkImage(f,2400,.9);
    if(!img||img.size>4000000){setError('画像を読み取れません。JPEG/PNG形式・4MB以内で撮り直してください');return;}
    if(previewSeq.current!==seq)return;setFile(img);const rdr=new FileReader();rdr.onload=()=>{if(previewSeq.current===seq)setPreview(String(rdr.result))};rdr.readAsDataURL(img);void startOcr(img);
   }catch{setError('画像を読み取れませんでした')}finally{setPreparing(false)}
  };
+ const reread=(angle?:number)=>{
+  if(!file||busy||reading||preparing||importing)return;
+  const cleared:Partial<typeof values>={};for(const k of autofill.current)if(!edited.current.has(k))cleared[k]=k==='date'?today:'';
+  autofill.current.clear();setValues(v=>({...v,...cleared}));setAutoFields([]);setConfirmed(false);setCardChecked(false);
+  if(angle!==undefined)setRotation(angle);void startOcr(file,angle);
+ };
  const resetReceipt=()=>{
   ocr.current?.abort();ocr.current=null;previewSeq.current++;
-  setReading(false);setReadStatus('');setFile(null);setPreview('');setActive(null);setKind('');setPaymentMethod('');setTravelKind('');setClaimType('expense');
+  setReading(false);setReadStatus('');setFile(null);setPreview('');setRotation(0);setActive(null);setKind('');setPaymentMethod('');setTravelKind('');setClaimType('expense');
   form.current?.reset();setValues({date:today,payee:'',amount:''});edited.current.clear();autofill.current.clear();setAutoFields([]);setConfirmed(false);setCardHint(false);setCardChecked(false);setError('');
  };
  const nextReceipt=()=>{
@@ -113,7 +120,7 @@ export function ReceiptForm({today}:{today:string}){
   {readStatus&&<div role="status" aria-live="polite" style={{padding:10,borderRadius:8,background:'var(--surface)',border:'1px solid var(--line)',margin:'8px 0',fontSize:13}}>{readStatus}{reading&&<button type="button" className="btn" onClick={stopOcr} style={{display:'block',marginTop:8}}>読み取りを中止して手入力</button>}</div>}
   <p className="sub" style={{margin:'6px 0'}}>撮った画像から候補を自動入力します。文字認識は端末内で行い、画像を外部AIサービスに送ることはありません。手入力した項目は変更しません。</p>
   <input type="hidden" name="ocr_used" value={autoFields.length?'1':'0'}/>
-  {preview&&<details open={queue.length>0||submitted>0} style={{border:'1px solid var(--line)',borderRadius:8,padding:10,margin:'8px 0'}}><summary style={{cursor:'pointer',fontWeight:600}}>画像添付済み・内容を確認</summary><img src={preview} alt="申請する領収書" style={{maxWidth:'100%',maxHeight:210,objectFit:'contain',display:'block',margin:'8px auto'}}/><p className="sub">原本を保管し、金額・日付が読めることを確認してください。</p></details>}
+  {preview&&<details open style={{border:'1px solid var(--line)',borderRadius:8,padding:10,margin:'8px 0'}}><summary style={{cursor:'pointer',fontWeight:600}}>画像添付済み・内容を確認</summary><div style={{height:250,overflow:'hidden',display:'grid',placeItems:'center'}}><img src={preview} alt="申請する領収書" style={{maxWidth:rotation%180?230:'100%',maxHeight:rotation%180?300:240,objectFit:'contain',transform:`rotate(${rotation}deg)`,display:'block'}}/></div><div style={{display:'flex',flexWrap:'wrap',gap:6}}><button type="button" className="btn" disabled={busy||reading||preparing||importing} onClick={()=>reread((rotation+270)%360)}>左90°で再読取</button><button type="button" className="btn" disabled={busy||reading||preparing||importing} onClick={()=>reread((rotation+90)%360)}>右90°で再読取</button><button type="button" className="btn" disabled={busy||reading||preparing||importing} onClick={()=>reread()}>自動で再読取</button></div><p className="sub">原本を保管し、金額・日付が読めることを確認してください。</p></details>}
   <div style={{display:'grid',gap:10,marginTop:12}}>
    <label>{claimType==='travel'?'利用日・領収書の日付':'領収書の日付'}<input type="date" name="receipt_date" value={values.date} onChange={e=>change('date',e.target.value)} max={today} required style={field}/></label>
    {claimType==='travel'&&<>
@@ -143,4 +150,5 @@ export function ReceiptForm({today}:{today:string}){
   {error&&<p role="alert" className="err">{error}</p>}{success&&<p role="status" className="ok-t">{success}</p>}
  </form>;
 }
+
 
