@@ -6,6 +6,7 @@ import { shrinkImage } from '@/lib/shrink-image';
 import { TaskLine, TaskFiles, type TaskItem } from '@/components/TaskList';
 import { useToast } from '@/components/Toast';
 import { call, timedOut } from '@/lib/call';
+import { taskLabel } from '@/lib/task-label';
 
 type Person = { id: number; name: string; shift: string | null };
 type Opt = { id: number; name: string };
@@ -67,6 +68,7 @@ export function TaskBoard(p: { storeId: number; date: string; today: string; ite
   const [items, setItems] = useState(p.items);
   useEffect(() => setItems(p.items), [p.items]);
   const [editing, setEditing] = useState<number | null>(null);
+  const [dotOnly,setDotOnly]=useState(false);
 
   const run = (fn: () => Promise<{ ok: true; message?: string } | { ok: false; error: string }>, after?: () => void) => start(async () => {
     const r = await call(fn);
@@ -79,7 +81,7 @@ export function TaskBoard(p: { storeId: number; date: string; today: string; ite
     start(async () => { const r = await call(() => toggleTaskAction(t.id, done)); if (!r.ok) { toast(r.error); setItems(p.items); router.refresh(); } });
   };
 
-  const list = (staffId: number | null) => items.filter((t) => t.staffId === staffId);
+  const list = (staffId: number | null) => items.filter((t) => t.staffId === staffId && (!dotOnly || taskLabel(t.title).dot));
   const lines = (ts: TaskItem[]) => ts.length > 0 && (
     <ul className="tks">
       {ts.map((t) => (
@@ -109,10 +111,13 @@ export function TaskBoard(p: { storeId: number; date: string; today: string; ite
   const onShift = new Set(p.people.map((x) => x.id));
   const others = p.staff.filter((s) => !onShift.has(s.id));
   const open = p.leftovers;
+  const dotCount=items.filter(t=>taskLabel(t.title).dot).length;
 
   return (
     <div className="tk-board">
-      {open.length > 0 && p.date >= p.today && (
+      <div className="row" style={{marginBottom:12,flexWrap:"wrap"}}><button type="button" className={`btn${!dotOnly?" primary":""}`} aria-pressed={!dotOnly} onClick={()=>setDotOnly(false)}>すべて</button><button type="button" className={`btn${dotOnly?" primary":""}`} aria-pressed={dotOnly} onClick={()=>setDotOnly(true)}>DOTの指示（{dotCount}件）</button></div>
+      {dotOnly&&dotCount===0&&<p className="sub">この日のDOT指示はありません。</p>}
+      {!dotOnly && open.length > 0 && p.date >= p.today && (
         <section className="card tk-left">
           <div className="item-h"><b>終わっていない作業</b><span className="sub">（前の日まで・14日分）</span>
             <span className="end"><button className="btn" disabled={pending} onClick={() => run(() => moveTasksAction(open.map((t) => t.id), p.date))}>全部{md(p.date)}に回す</button></span>
@@ -136,7 +141,7 @@ export function TaskBoard(p: { storeId: number; date: string; today: string; ite
       </section>
 
       <div className="tk-people">
-        {p.people.map((x) => (
+        {p.people.filter(x=>!dotOnly||list(x.id).length>0).map((x) => (
           <section key={x.id} className="card tk-sec">
             <div className="tk-sh"><b>{x.name}</b><span className="sub num">{x.shift ?? 'シフトなし'}</span></div>
             {lines(list(x.id))}

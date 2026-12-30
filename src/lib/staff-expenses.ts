@@ -1,12 +1,15 @@
 import { CATEGORIES, TRAVEL_KINDS, isDay, isYm, type Category } from './expenses';
+export const PAYMENT_METHOD_LABELS={cash:'個人現金',personal_card:'個人カード',personal_other:'その他の個人立替',company_card:'法人カード',company_other:'会社現金・その他会社払い'} as const;
+export type PaymentMethod=keyof typeof PAYMENT_METHOD_LABELS;
 export type PaymentKind = 'personal'|'company';
 export type ClaimStatus = 'pending'|'approved'|'rejected';
-export type Claim = {id:number;staff_id:number;staff_name:string;receipt_date:string;payee:string;category:Category;purpose:string;amount:number;payment_kind:PaymentKind;status:ClaimStatus;pay_month:string|null;reject_reason:string|null;created_at:Date|string;settled_at?:Date|string|null;duplicate?:boolean};
-export type ClaimInput = {receipt_date:string;payee:string;payee_key:string;category:Category;purpose:string;amount:number;payment_kind:PaymentKind};
+export type Claim = {id:number;staff_id:number;staff_name:string;receipt_date:string;payee:string;category:Category;purpose:string;amount:number;payment_kind:PaymentKind;status:ClaimStatus;pay_month:string|null;reject_reason:string|null;created_at:Date|string;settled_at?:Date|string|null;duplicate?:boolean;submission_month?:string|null;card_payment_hint?:boolean;payment_method?:PaymentMethod|null};
+export type ClaimInput = {receipt_date:string;payee:string;payee_key:string;category:Category;purpose:string;amount:number;payment_kind:PaymentKind;card_payment_hint:boolean;payment_method:PaymentMethod|null};
 const clean=(v:unknown,n:number)=>typeof v==='string'?v.trim().replace(/[\r\n\t]+/g,' ').slice(0,n):'';
 export const payeeKey=(v:string)=>v.normalize('NFKC').toLowerCase().replace(/[\s　]+/g,'');
 export function cleanClaim(raw:Record<string,unknown>, today:string):{ok:true;value:ClaimInput}|{ok:false;error:string}{
  if(raw.ocr_used==='1'&&raw.ocr_confirmed!=='yes')return {ok:false,error:'自動入力した内容を領収書と照合してください'};
+ if(raw.card_hint==='1'&&raw.card_checked!=='yes')return {ok:false,error:'カード決済の候補があるため、支払方法を原本・支払明細と照合してください'};
  const receipt_date=clean(raw.receipt_date,10),payee=clean(raw.payee,100);
  let purpose=clean(raw.purpose,200);
  let category=CATEGORIES.find(c=>c===raw.category);
@@ -31,7 +34,9 @@ export function cleanClaim(raw:Record<string,unknown>, today:string):{ok:true;va
  if(!payee||!purpose||!category)return {ok:false,error:'支払先・科目・利用目的を入力してください'};
  if(!Number.isInteger(amount)||amount<=0||amount>99999999)return {ok:false,error:'金額を1円以上の整数で入力してください'};
  if(payment_kind!=='personal'&&payment_kind!=='company')return {ok:false,error:'支払方法を選んでください'};
- return {ok:true,value:{receipt_date,payee,payee_key:payeeKey(payee),category,purpose,amount,payment_kind}};
+ const payment_method=raw.payment_method===undefined?null:raw.payment_method;
+ if(payment_method!==null&&!(payment_kind==='personal'?['cash','personal_card','personal_other']:['company_card','company_other']).includes(String(payment_method)))return {ok:false,error:'支払区分と実際の決済手段を確認してください'};
+ return {ok:true,value:{receipt_date,payee,payee_key:payeeKey(payee),category,purpose,amount,payment_kind,card_payment_hint:raw.card_hint==='1',payment_method:payment_method as PaymentMethod|null}};
 }
 export function allowedPayMonth(month:string,today:string,payDay:number){
  if(!isYm(month))return false;

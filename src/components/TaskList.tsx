@@ -6,6 +6,7 @@ import { toggleTaskAction, taskProgressAction } from '@/app/actions';
 import { useToast } from './Toast';
 import { call } from '@/lib/call';
 import { Linkify } from './Linkify';
+import { taskLabel } from '@/lib/task-label';
 
 // 予定表の1件（画面に渡す形）
 export type TaskItem = {
@@ -69,6 +70,7 @@ export function TaskLine({ t, canCheck, onToggle, onProgress, busy, children }: 
 }) {
   const done = !!t.doneAt;
   const partial = !done && !!t.progress;
+  const marker=taskLabel(t.title);
   const [edit, setEdit] = useState(false);
   const [memo, setMemo] = useState(t.progress ?? '');
   useEffect(() => setMemo(t.progress ?? ''), [t.progress]);
@@ -82,7 +84,9 @@ export function TaskLine({ t, canCheck, onToggle, onProgress, busy, children }: 
       <div className="tk-body">
         <div className="tk-title">
           {t.atMin !== null && <span className="tk-at num">{hm(t.atMin)}</span>}
-          <span className="tk-text"><Linkify text={t.title} /></span>
+          {marker.dot&&<span className="tk-tag" style={{fontWeight:700}}>DOTの指示</span>}
+          {marker.urgent&&<span className="tk-tag part" style={{color:"#991b1b",background:"#fee2e2"}}>緊急</span>}
+          <span className="tk-text"><Linkify text={marker.text} /></span>
           {t.kind === 'note' && <span className="tk-tag">予定・連絡</span>}
           {t.firstDate < t.date && <span className="tk-tag carry">{md(t.firstDate)}から</span>}
           {partial && <span className="tk-tag part">途中</span>}

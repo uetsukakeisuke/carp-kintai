@@ -1537,3 +1537,26 @@ h2.sec { font-size: 15.5px; margin: 20px 0 8px; display: flex; flex-wrap: wrap; 
 .shift-ph {margin-bottom:8px}
 .shift-direct-controls .shift-direct-hint {color:var(--muted)}
 .ssum-sp.only-sp {border-left:3px solid var(--accent)}
+
+
+/* 管理画面はPCもスマホも同じ5項目・同じ順番・同じリンク。同一DOMを配置だけ変更する。 */
+.manage-primary {display:flex;align-items:stretch;gap:4px;margin:10px 0 12px;border-bottom:1px solid var(--line)}
+.manage-primary a {position:relative;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:46px;padding:0 16px;border-bottom:3px solid transparent;color:var(--muted);font-size:15px;text-decoration:none;white-space:nowrap}
+.manage-primary a b {font-size:18px;font-weight:400;line-height:1}
+.manage-primary a[aria-current="page"] {color:var(--accent);font-weight:700;border-bottom-color:var(--accent)}
+.manage-primary .dot {display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;background:var(--bad);color:#fff;border-radius:99px;font-size:11px;line-height:1}
+.area-manage .subnav {flex-wrap:wrap;overflow:visible;white-space:normal;gap:4px 6px;align-items:stretch;margin:8px 0 14px;padding:0}
+.area-manage .subnav a {flex:0 1 auto;min-width:0;max-width:100%;min-height:44px;padding:6px 11px;border:1px solid var(--line);border-radius:9px;background:var(--surface);font-size:13px;line-height:1.25;white-space:normal;text-align:center;justify-content:center}
+.area-manage .subnav a h1 {font-size:inherit;white-space:normal;color:inherit}
+.area-manage .subnav a[aria-current="page"] {color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+.area-manage .subnav a[aria-current="page"]::after {display:none}
+@media(max-width:760px) {
+ .manage-primary {position:fixed;z-index:30;inset:auto 0 0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;background:var(--surface);border-top:1px solid var(--line);border-bottom:0;margin:0;padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+ .manage-primary a {min-width:0;min-height:58px;padding:6px 2px;flex-direction:column;gap:2px;font-size:11.5px;border:0;white-space:nowrap}
+ .manage-primary a b {font-size:20px}
+ .manage-primary .dot {position:absolute;top:5px;left:calc(50% + 8px)}
+ .manage-primary a[aria-current="page"]::before {content:"";position:absolute;top:0;left:20%;right:20%;height:3px;border-radius:0 0 3px 3px;background:var(--accent)}
+ .area-manage .subnav {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:8px 0 12px}
+ .area-manage .subnav:has(a:only-child) {grid-template-columns:1fr}
+ .area-manage .subnav a {width:100%;font-size:12px;padding:7px 4px}
+}

@@ -1,5 +1,5 @@
 /** Conservative receipt suggestions. Never infer tax, payment type, or foreign-currency yen amounts. */
-export type ReceiptSuggestions={date?:string;payee?:string;amount?:number;warnings:string[]};
+export type ReceiptSuggestions={date?:string;payee?:string;amount?:number;cardPaymentHint?:boolean;warnings:string[]};
 const normalize=(s:string)=>s.normalize('NFKC').replace(/([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])\s+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/gu,'$1').trim();
 const makeDate=(y:number,m:number,d:number,today:string)=>{
  if(y<2000||y>Number(today.slice(0,4))||m<1||m>12||d<1||d>31)return undefined;
@@ -25,6 +25,7 @@ function numberAfter(s:string):number|undefined{
  const m=s.trim().match(/^(?:[:：=\s]*)(?:JPY\s*|[¥￥Y\\]\s*)?(\d{1,3}(?:,\s*\d{3})+|\d+)(?:\s*(?:円|JPY))?\s*[-ー]?\s*$/i);
  if(!m)return;const n=Number(m[1].replace(/[,\s]/g,''));return Number.isSafeInteger(n)&&n>0&&n<=99_999_999?n:undefined;
 }
+const cardEvidence=/(クレジット(?:カード|決済)|カード(?:番号|決済|払い|支払|利用|売上|No\.?)|信用販売|CREDIT\s*CARD|CARD\s*(?:NO\.?|NUMBER|PAYMENT|SALE)|(?:VISA|MASTERCARD|MASTER CARD|JCB|AMEX|AMERICAN EXPRESS|DINERS)(?:\s|$)|(?:[*＊Xx•●]{4,}[-\s]*)+\d{4})/i;
 const excludedName=/(領収書|領収証|請求書|レシート|receipt|invoice|領収金額|合計|税|登録番号|電話|\bTEL\b|住所|〒|^\d|様$|お客様|お買|お支払|ありがとうございます|ご利用|明細|発行日|取引日|^店名$)/i;
 const merchantHint=/(株式会社|有限会社|合同会社|商店|酒店|食堂|本店|支店|(?:^|[^地点])店$|ホテル|旅館|鉄道|交通|タクシー|JR\b|JR[東西]|セブン.?イレブン|ローソン|ファミリーマート|イオン|コンビニ|Hotel|Restaurant|Store|Mart|Railway|Taxi)/i;
 export function parseReceiptText(input:string,today:string):ReceiptSuggestions{
@@ -49,10 +50,10 @@ export function parseReceiptText(input:string,today:string):ReceiptSuggestions{
  }
  const amounts=uniq(totals),amount=amounts.length===1?amounts[0]:undefined;
  if(!amount)warnings.push(foreign.test(lines.join('\n'))?'外貨の記載あり：実際の円支払額を入力してください':'合計金額を確認できないため手入力してください');
- const explicit=lines.map(l=>l.match(/^(?:店名|発行者|支払先|店舗名)\s*[:：]\s*(.+)$/)).filter((x):x is RegExpMatchArray=>!!x).map(x=>x[1].trim()).filter(v=>v.length>=2&&v.length<=100&&!excludedName.test(v));
- const top=lines.slice(0,10).filter(l=>l.length>=2&&l.length<=80&&!excludedName.test(l)&&merchantHint.test(l));
+ const explicit=lines.map(l=>l.match(/^(?:店名|発行者|支払先|店舗名)\s*[:：]\s*(.+)$/)).filter((x):x is RegExpMatchArray=>!!x).map(x=>x[1].trim()).filter(v=>v.length>=2&&v.length<=100&&!excludedName.test(v)&&!cardEvidence.test(v));
+ const top=lines.slice(0,10).filter(l=>l.length>=2&&l.length<=80&&!excludedName.test(l)&&!cardEvidence.test(l)&&merchantHint.test(l));
  const names=uniq(explicit.length?explicit:top);
  const payee=names.length===1?names[0]:undefined;
  if(!payee)warnings.push('支払先は手入力してください');
- return {date,payee,amount,warnings};
+ return {date,payee,amount,cardPaymentHint:lines.some(l=>cardEvidence.test(l)),warnings};
 }

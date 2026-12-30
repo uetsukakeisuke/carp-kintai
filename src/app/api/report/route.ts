@@ -3,6 +3,7 @@ import { currentUser, isManager } from '@/lib/auth';
 import { reportBundle, buildReportXlsx } from '@/lib/report';
 import { audit } from '@/lib/db';
 import { xlsxResponse } from '@/lib/xlsx';
+import { queueReportExport } from '@/lib/drive-archive';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,6 +21,11 @@ export async function GET(req: Request) {
     throw e;
   }
   const bytes = await buildReportXlsx(b.rows, b.header, b.sheets, b.staffExpenses);
-  await audit(u.id, 'report_export', { ym, rows: b.rows.length });
+  // Queue the exact bytes delivered to this administrator, not a separately regenerated workbook.
+  let queued=false;
+  if(u.role==='admin'){
+    try{queued=await queueReportExport(ym,b.names.folder,bytes);}catch{return new NextResponse('ドライブ保管の準備ができません。出力を再試行してください',{status:503});}
+  }
+  await audit(u.id, 'report_export', { ym, rows: b.rows.length, drive_archive_queued:queued });
   return xlsxResponse(bytes, b.names.file);
 }

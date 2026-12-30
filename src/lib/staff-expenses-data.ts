@@ -7,18 +7,18 @@ import { allowedPayMonth, cleanClaim, payeeKey, type Claim } from './staff-expen
 export async function claimsReady(){const [r]=await sql<{ok:boolean}[]>`select to_regclass('staff_expense_claims') is not null as ok`;return !!r?.ok;}
 export async function ownClaims(staffId:number):Promise<Claim[]>{
  if(!await claimsReady())return [];
- return sql<Claim[]>`select c.id::int, c.staff_id, s.name as staff_name,c.receipt_date,c.payee,c.category,c.purpose,c.amount,c.payment_kind,c.status,c.pay_month,c.reject_reason,c.created_at,c.settled_at from staff_expense_claims c join staff s on s.id=c.staff_id where c.staff_id=${staffId} order by c.created_at desc limit 100`;
+ return sql<Claim[]>`select c.id::int, c.staff_id, s.name as staff_name,c.receipt_date,c.payee,c.category,c.purpose,c.amount,c.payment_kind,c.status,c.pay_month,c.reject_reason,c.created_at,c.settled_at,c.submission_month,c.card_payment_hint,c.payment_method from staff_expense_claims c join staff s on s.id=c.staff_id where c.staff_id=${staffId} order by c.created_at desc limit 100`;
 }
 export async function adminClaims(month:string):Promise<Claim[]>{
  if(!await claimsReady())return [];
- return sql<Claim[]>`select c.id::int,c.staff_id,s.name as staff_name,c.receipt_date,c.payee,c.category,c.purpose,c.amount,c.payment_kind,c.status,c.pay_month,c.reject_reason,c.created_at,c.settled_at,
+ return sql<Claim[]>`select c.id::int,c.staff_id,s.name as staff_name,c.receipt_date,c.payee,c.category,c.purpose,c.amount,c.payment_kind,c.status,c.pay_month,c.reject_reason,c.created_at,c.settled_at,c.submission_month,c.card_payment_hint,c.payment_method,
  exists(select 1 from staff_expense_claims d where d.id<>c.id and (d.status='approved' or (d.status='pending' and d.payment_kind='company')) and d.receipt_date=c.receipt_date and d.amount=c.amount and d.payee_key=c.payee_key)
  or exists(select 1 from expense_items e where e.day=c.receipt_date and e.amount=c.amount and lower(regexp_replace(e.payee,'[[:space:]]','','g'))=c.payee_key) as duplicate
- from staff_expense_claims c join staff s on s.id=c.staff_id where c.status='pending' or c.pay_month=${month} or (c.status='rejected' and to_char(c.created_at at time zone 'Asia/Tokyo','YYYY-MM')=${month}) order by c.status='pending' desc,c.created_at desc limit 500`;
+ from staff_expense_claims c join staff s on s.id=c.staff_id where (c.status='pending' and (c.submission_month is null or c.submission_month=${month})) or c.pay_month=${month} or (c.status='rejected' and to_char(c.created_at at time zone 'Asia/Tokyo','YYYY-MM')=${month}) order by c.status='pending' desc,c.created_at desc limit 500`;
 }
 export async function approvedClaims(month:string):Promise<Claim[]>{
  if(!await claimsReady())return [];
- return sql<Claim[]>`select c.id::int,c.staff_id,s.name as staff_name,c.receipt_date,c.payee,c.category,c.purpose,c.amount,c.payment_kind,c.status,c.pay_month,c.reject_reason,c.created_at,c.settled_at from staff_expense_claims c join staff s on s.id=c.staff_id where c.status='approved' and c.pay_month=${month} order by c.staff_id,c.receipt_date,c.id`;
+ return sql<Claim[]>`select c.id::int,c.staff_id,s.name as staff_name,c.receipt_date,c.payee,c.category,c.purpose,c.amount,c.payment_kind,c.status,c.pay_month,c.reject_reason,c.created_at,c.settled_at,c.submission_month,c.card_payment_hint,c.payment_method from staff_expense_claims c join staff s on s.id=c.staff_id where c.status='approved' and c.pay_month=${month} order by c.staff_id,c.receipt_date,c.id`;
 }
 export async function receiptFile(staffId:number,admin:boolean,id:number){
  if(!await claimsReady())return null;
@@ -27,13 +27,14 @@ export async function receiptFile(staffId:number,admin:boolean,id:number){
 export async function submitClaim(staffId:number,raw:Record<string,unknown>,file:File){
  if(!await claimsReady())return {ok:false,error:'経費精算は準備中です。管理者へご連絡ください'};
  const v=cleanClaim(raw,jstParts().date);if(!v.ok)return v;
+ if(!v.value.payment_method)return {ok:false,error:'実際の決済手段を選んでください。画面を更新して再度申請してください'};
  if(!file||file.size<=0||file.size>4000000)return {ok:false,error:'領収書画像を4MB以内で添付してください'};
  const bytes=new Uint8Array(await file.arrayBuffer()),mime=sniff(bytes);
  if(mime!=='image/jpeg'&&mime!=='image/png'&&mime!=='image/webp')return {ok:false,error:'JPEG・PNG・WebPの領収書画像にしてください'};
  const hash=createHash('sha256').update(bytes).digest('hex'),x=v.value;
  return sql.begin(async tx=>{
-  const [r]=await tx<{id:number}[]>`insert into staff_expense_claims(staff_id,receipt_date,payee,payee_key,category,purpose,amount,payment_kind,image_name,image_mime,image_data,image_hash)
- values(${staffId},${x.receipt_date},${x.payee},${x.payee_key},${x.category},${x.purpose},${x.amount},${x.payment_kind},${'receipt.'+(mime==='image/jpeg'?'jpg':mime==='image/png'?'png':'webp')},${mime},${Buffer.from(bytes)},${hash})
+  const [r]=await tx<{id:number}[]>`insert into staff_expense_claims(staff_id,receipt_date,payee,payee_key,category,purpose,amount,payment_kind,image_name,image_mime,image_data,image_hash,card_payment_hint,payment_method)
+ values(${staffId},${x.receipt_date},${x.payee},${x.payee_key},${x.category},${x.purpose},${x.amount},${x.payment_kind},${'receipt.'+(mime==='image/jpeg'?'jpg':mime==='image/png'?'png':'webp')},${mime},${Buffer.from(bytes)},${hash},${x.card_payment_hint},${x.payment_method})
  on conflict (image_hash) where status<>'rejected' do nothing returning id::int`;
   if(!r)return {ok:false,error:'同じ領収書画像は既に申請済みです。管理者に確認してください'};
   await tx`insert into audit_log(actor_id,action,detail) values(${staffId},'staff_expense_submit',${tx.json({id:r.id,payment_kind:x.payment_kind})})`;
@@ -45,9 +46,10 @@ export async function decideClaim(adminId:number,id:number,decision:'approved'|'
  const today=jstParts().date;
  return sql.begin(async tx=>{
   await tx`select pg_advisory_xact_lock(hashtext('staff_expense_approval'))`;
-  const [r]=await tx<(Claim&{payee_key:string})[]>`select id::int,staff_id,receipt_date,payee,payee_key,amount,payment_kind,status from staff_expense_claims where id=${id} for update`;
+  const [r]=await tx<(Claim&{payee_key:string})[]>`select id::int,staff_id,receipt_date,payee,payee_key,amount,payment_kind,status,submission_month from staff_expense_claims where id=${id} for update`;
   if(!r||r.status!=='pending')return {ok:false,error:'申請は既に処理されたか、見つかりません'};
   if(decision==='approved'){
+   if(r.submission_month&&month!==r.submission_month)return {ok:false,error:'提出月は変更できません。申請の提出月を選択してください'};
    const [s]=await tx<{pay_day:number}[]>`select pay_day from settings where id=1`;
    if(!allowedPayMonth(month,today,s?.pay_day??10))return {ok:false,error:'締済みの月は選べません。今月または未支給の先月を選んでください'};
    if(r.payment_kind==='personal'){

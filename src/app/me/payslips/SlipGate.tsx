@@ -1,11 +1,13 @@
 'use client';
 import { useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
 import { setSlipPinAction, unlockSlipsAction, lockSlipsAction } from '@/app/actions';
 import { Keypad } from '@/components/Keypad';
 import { call } from '@/lib/call';
 
 /** 明細を開くための本人の暗証番号。初回は決める（2回入力）、以後は入れて開く */
-export function SlipGate({ hasPin, locked }: { hasPin: boolean; locked: boolean }) {
+export function SlipGate({ hasPin, locked, refreshOnSuccess = false }: { hasPin: boolean; locked: boolean; refreshOnSuccess?: boolean }) {
+  const router = useRouter();
   const [pending, start] = useTransition();
   const [v, setV] = useState('');
   const [first, setFirst] = useState<string | null>(null);
@@ -18,7 +20,8 @@ export function SlipGate({ hasPin, locked }: { hasPin: boolean; locked: boolean 
     start(async () => {
       const r = await call(() => (hasPin ? unlockSlipsAction(pin) : setSlipPinAction(pin)));
       if (!r.ok) { setErr(r.error); setV(''); setFirst(null); return; }
-      // 開いた明細は、この操作の返事に入って届く（読み直しは要らない）
+      // 管理者の経費画面だけ、既存PINアクションのパス外なので再描画する。
+      if (refreshOnSuccess) router.refresh();
     });
   };
   return (
@@ -34,7 +37,8 @@ export function SlipGate({ hasPin, locked }: { hasPin: boolean; locked: boolean 
   );
 }
 
-export function LockButton() {
+export function LockButton({ refreshOnSuccess = false }: { refreshOnSuccess?: boolean } = {}) {
+  const router = useRouter();
   const [pending, start] = useTransition();
-  return <button className="btn ghost" disabled={pending} onClick={() => start(async () => { await call(lockSlipsAction); })}>明細を閉じる</button>;
+  return <button className="btn ghost" disabled={pending} onClick={() => start(async () => { const r = await call(lockSlipsAction); if (r.ok && refreshOnSuccess) router.refresh(); })}>明細を閉じる</button>;
 }
