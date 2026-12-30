@@ -6,7 +6,7 @@ export const CAMERA_MESSAGES = {
   missing:'カメラが見つかりません。接続を確認し、利用するカメラを選び直してください。',
   busy:'カメラを開始できません。他のアプリ・タブで使用中の場合は閉じてから再試行してください。',
   stalled:'カメラ映像が届きません。別のカメラを選ぶか、他のアプリを閉じて再起動してください。',
-  unavailable:'このブラウザではカメラを利用できません。写真を撮る方法・顔なし打刻で続けられます。',
+  unavailable:'このブラウザではカメラを利用できません。画像ファイルの選択・顔なし打刻で続けられます。',
   paused:'カメラを一時停止しました。画面に戻ってから再開してください。',
   permission:'カメラの接続・使用許可を確認しています。ブラウザに許可の表示があれば「許可」を選んでください。',
   permissionTimeout:'カメラの接続・使用許可の応答がありません。ブラウザの許可表示を閉じ、再試行してください。',
@@ -65,6 +65,8 @@ export function createCameraSession(video:HTMLVideoElement,onChange:(s:CameraSna
   const current=(g:number)=>!disposed&&g===generation;
   const mediaReady=()=>!!stream && stream.getVideoTracks().some(t=>t.readyState==='live'&&!t.muted&&t.enabled) && !video.paused && video.readyState>=2 && video.videoWidth>0 && video.videoHeight>0;
   const usable=(g=generation)=>current(g)&&status==='live'&&frameSeen&&mediaReady()&&d.now()-progressAt<FRAME_TIMEOUT;
+  // A manual shutter must not use an old frame during the watchdog grace period.
+  const fresh=(g=generation)=>usable(g)&&d.now()-progressAt<1200;
   function frameCount(){try{return video.getVideoPlaybackQuality?.().totalVideoFrames??0;}catch{return 0;}}
   const configure=()=>{
     video.muted=true;video.defaultMuted=true;video.autoplay=true;video.playsInline=true;
@@ -189,6 +191,6 @@ export function createCameraSession(video:HTMLVideoElement,onChange:(s:CameraSna
   function resume(){if(!disposed&&wanted&&status==='paused')void start();}
   function stop(){if(disposed)return;wanted=false;invalidate();publish('idle');}
   function dispose(){if(disposed)return;disposed=true;wanted=false;invalidate();}
-  return {start,pause,resume,stop,dispose,usable,generation:()=>generation,status:()=>status};
+  return {start,pause,resume,stop,dispose,usable,fresh,generation:()=>generation,status:()=>status};
 }
 export type CameraSession=ReturnType<typeof createCameraSession>;
