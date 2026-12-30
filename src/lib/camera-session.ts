@@ -32,7 +32,7 @@ type Dependencies = {
   setTimeout:(fn:()=>void,ms:number)=>ReturnType<typeof setTimeout>;
   clearTimeout:(id:ReturnType<typeof setTimeout>)=>void;
 };
-const START_TIMEOUT=12000, FRAME_TIMEOUT=6500, WATCH_MS=400;
+const START_TIMEOUT=12000, FRAME_TIMEOUT=6500, WATCH_MS=400, SETTLE_TIMEOUT=2500;
 const stopTracks=(s:MediaStream|null)=>s?.getTracks().forEach(t=>{try{t.stop();}catch{/* already ended */}});
 // A pending media permission request cannot be aborted by standard browser APIs.
 // Reuse it instead of launching competing permission dialogs or camera opens.
@@ -69,6 +69,19 @@ export function createCameraSession(video:HTMLVideoElement,onChange:(s:CameraSna
   const usable=(g=generation)=>current(g)&&status==='live'&&frameSeen&&mediaReady()&&d.now()-progressAt<FRAME_TIMEOUT;
   // A manual shutter must not use an old frame during the watchdog grace period.
   const fresh=(g=generation)=>usable(g)&&d.now()-progressAt<1200;
+  /**
+   * 顔の判定など重い処理の直後は、映像が動いていても「直前の映像」の印が古くなる。
+   * すぐ失敗にせず、同じ接続のまま新しい映像が届くのを少し待つ。接続が変わった・切れたら false。
+   */
+  const settle=(g=generation,ms=SETTLE_TIMEOUT)=>new Promise<boolean>(resolve=>{
+    const until=d.now()+ms;
+    const look=()=>{
+      if(fresh(g))return resolve(true);
+      if(!current(g)||status!=='live'||d.now()>=until)return resolve(false);
+      d.setTimeout(look,50);
+    };
+    look();
+  });
   function frameCount(){try{return video.getVideoPlaybackQuality?.().totalVideoFrames??0;}catch{return 0;}}
   const configure=()=>{
     video.muted=true;video.defaultMuted=true;video.autoplay=true;video.playsInline=true;
@@ -130,21 +143,23 @@ export function createCameraSession(video:HTMLVideoElement,onChange:(s:CameraSna
     }
     configure();video.srcObject=s;time=video.currentTime;frames=frameCount();progressAt=d.now();frameSeen=false;
     publish('starting',CAMERA_MESSAGES.playback);
-    let slowShown=false;
+    let slowShown=false,idle=0,checkedAt=d.now();
     const progress=()=>{
       if(!current(g)||!mediaReady())return;
-      progressAt=d.now();frameSeen=true;
+      progressAt=d.now();frameSeen=true;idle=0;
       if(status!=='live')publish('live');
     };
     const check=()=>{
       if(!current(g))return;
       const now=d.now(),decoded=frameCount(),mediaTime=video.currentTime;
+      // 端末の処理が詰まって確認自体が遅れた時間は、映像が止まった時間に数えない
+      idle+=Math.min(now-checkedAt,WATCH_MS*2);checkedAt=now;
       // RVFC can be implemented but not fire (occluded/Chromium scheduling).
       // Use actual decoded-frame count or advancing media time on ready, live
       // video as a secondary signal, irrespective of RVFC presence.
       if(mediaReady()&&(decoded>frames||Math.abs(mediaTime-time)>0.0001))progress();
       frames=decoded;time=mediaTime;
-      if(now-progressAt>=FRAME_TIMEOUT){error(CAMERA_MESSAGES.stalled);return;}
+      if(idle>=FRAME_TIMEOUT){error(CAMERA_MESSAGES.stalled);return;}
       if(status==='starting'&&!slowShown&&now-progressAt>=2500){slowShown=true;publish('starting',CAMERA_MESSAGES.playbackSlow);}
     };
     // Install frame/ready-state monitoring BEFORE invoking play(). The
@@ -193,6 +208,6 @@ export function createCameraSession(video:HTMLVideoElement,onChange:(s:CameraSna
   function resume(){if(!disposed&&wanted&&status==='paused')void start();}
   function stop(){if(disposed)return;wanted=false;invalidate();publish('idle');}
   function dispose(){if(disposed)return;disposed=true;wanted=false;invalidate();}
-  return {start,pause,resume,stop,dispose,usable,fresh,generation:()=>generation,status:()=>status};
+  return {start,pause,resume,stop,dispose,usable,fresh,settle,generation:()=>generation,status:()=>status};
 }
 export type CameraSession=ReturnType<typeof createCameraSession>;

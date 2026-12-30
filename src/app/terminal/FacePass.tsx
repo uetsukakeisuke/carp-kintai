@@ -12,6 +12,7 @@ import { Keypad } from '@/components/Keypad';
 import { PUNCH_LABEL } from '@/components/PunchLog';
 import { call } from '@/lib/call';
 import { useCameraSession } from '@/lib/use-camera-session';
+import { CAMERA_MESSAGES } from '@/lib/camera-session';
 import { PHOTO_NOTICE, PHOTO_NOTICE_TEXT } from '@/lib/punch-photo';
 
 /**
@@ -78,6 +79,17 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
     return () => { alive = false; modelAlive.current=false;modelSeq.current++;lock?.release().catch(() => {}); document.removeEventListener('visibilitychange', onVis); };
   }, [prepareModel]);
 
+  // 置きっぱなしの端末なので、映像が切れた・ほかで使用中のときは自分でつなぎ直す（許可の拒否は対象外）
+  const retryRef=useRef(retry);retryRef.current=retry;
+  const failures=useRef(0);
+  useEffect(()=>{
+    if(camera.status==='live'){const t=setTimeout(()=>{failures.current=0;},30000);return()=>clearTimeout(t);}
+    if(camera.status!=='paused'&&!(camera.status==='error'&&(camera.message===CAMERA_MESSAGES.stalled||camera.message===CAMERA_MESSAGES.busy)))return;
+    // 画面が消えている間は待ち、表示に戻ってからつなぎ直す
+    const t=setInterval(()=>{if(document.visibilityState==='visible'){failures.current++;retryRef.current();}},failures.current<3?4000:30000);
+    return()=>clearInterval(t);
+  },[camera]);
+
   const back = useCallback((coolId?: number, maxSec = 8) => {
     foundSeq.current++;
     // coolId＝0 は「登録されていない顔」の案内を閉じたとき（しばらく同じ案内を出さない）
@@ -90,8 +102,9 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
   const punch = useCallback(async (f: Found, kind: PunchKind, savePhoto=false) => {
     const active=phaseRef.current;
     if(active.t!=='found'||active.f!==f)return;
-    if(!cameraRef.current?.fresh()){back();return;}
     if(punchInFlight.current)return; punchInFlight.current=true;
+    if(!await cameraRef.current?.settle()){punchInFlight.current=false;back();return;}
+    if(phaseRef.current!==active){punchInFlight.current=false;return;}
     setPhase({ t: 'loading', name: f.name });
     const photo=photosEnabled&&savePhoto?{jpeg:f.photo??'',source:'camera' as const,notice:PHOTO_NOTICE}:undefined;
     const r = await call(() => terminalPunchAction(f.id, f.code, kind, f.registered ? { r: 'registered',photo } : { r: 'ok', dist: f.dist ?? undefined,photo }));
@@ -109,7 +122,11 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
     setPhase({t:'loading',name:row.name});
     const [x,prior]=await Promise.all([call(()=>terminalStateAction(row.id)),call(()=>terminalPriorPunchesAction(row.id),4000)]);
     const cur=phaseRef.current;
-    if(seq!==foundSeq.current||cur.t!=='loading'||cur.name!==row.name||!cameraRef.current?.fresh(generation))return;
+    if(seq!==foundSeq.current||cur.t!=='loading'||cur.name!==row.name)return;
+    // 映像が途切れていたら「確認しています…」のまま止めず、読み取りに戻す
+    const steady=await cameraRef.current?.settle(generation);
+    if(seq!==foundSeq.current||phaseRef.current!==cur)return;
+    if(!steady){back();return;}
     if(!x.ok&&!row.punches){setPhase({t:'done',text:x.error,bad:true});setTimeout(()=>back(row.id),3000);return;}
     const punches=x.ok?x.punches:row.punches??[],date=x.ok?x.date:row.date??'';
     const review=(!prior.ok||prior.count>0)?{issues:prior.ok?prior.issues:[],count:prior.ok?prior.count:0,pending:prior.ok?prior.pending:0,unavailable:!prior.ok}:undefined;
@@ -119,7 +136,7 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
   // 自動出勤のカウントダウン
   useEffect(() => {
     if (phase.t !== 'found' || phase.countdown === null) return;
-    if(!cameraRef.current?.fresh()){back();return;}
+    if(!cameraRef.current?.usable()){back();return;}
     if (phase.countdown <= 0) { punch(phase.f, 'in'); return; }
     const t = setTimeout(() => { const p = phaseRef.current; if (p.t === 'found' && p.countdown !== null) setPhase({ ...p, countdown: p.countdown - 1 }); }, 1000);
     return () => clearTimeout(t);
@@ -151,7 +168,8 @@ export function FacePass({ rows, onPunched, onNameMode, photosEnabled = false }:
         scanInFlight.current=true;
         try {
           const r = await detectFace(freezeFaceFrame(v), MIN_SIZE,photosEnabled);
-          if (!alive || !cameraRef.current?.fresh(generation)) break;
+          // 判定に時間がかかっただけなら読み取りを続ける（ここで抜けると二度と読み取らない）
+          if (!await cameraRef.current?.settle(generation) || !alive) continue;
           const cur = phaseRef.current;
           // A registration/cancel or other UI change invalidates an in-flight frame.
           if(cur!==p)continue;

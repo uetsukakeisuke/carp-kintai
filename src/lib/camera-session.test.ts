@@ -92,6 +92,22 @@ describe('カメラ起動・復帰・安全な照合',()=>{
      v.currentTime=.5;await tick();expect(s.status()).toBe('live');s.dispose();
    }finally{vi.unstubAllGlobals();}
  });
+ it('重い処理で映像の印が古くなっても、次の映像が来れば同じ接続のまま続けられる',async()=>{
+   const v=fakeVideo(),a=fakeStream();
+   const s=createCameraSession(node(v),()=>{},{getUserMedia:async()=>a.stream});
+   await s.start();v.currentTime=1;await tick();const g=s.generation();
+   vi.setSystemTime(Date.now()+9000); // 9秒間、処理が詰まった
+   expect(s.fresh(g)).toBe(false);
+   const ok=s.settle(g);v.currentTime=2;await tick(600);
+   expect(await ok).toBe(true);expect(s.status()).toBe('live');s.dispose();
+ });
+ it('接続し直した後は、前の接続での照合を続けない',async()=>{
+   const v=fakeVideo(),a=fakeStream(),b=fakeStream();
+   const s=createCameraSession(node(v),()=>{},{getUserMedia:vi.fn().mockResolvedValueOnce(a.stream).mockResolvedValue(b.stream)});
+   await s.start();v.currentTime=1;await tick();const g=s.generation();
+   await s.start();v.currentTime=2;await tick();
+   expect(await s.settle(g)).toBe(false);expect(await s.settle()).toBe(true);s.dispose();
+ });
  it('許可拒否では自動で再要求しない',async()=>{
    const v=fakeVideo(),getUserMedia=vi.fn().mockRejectedValue({name:'NotAllowedError'});
    const s=createCameraSession(node(v),()=>{},{getUserMedia});

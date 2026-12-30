@@ -35,16 +35,18 @@ export function FaceCapture({ onDone, onSkip, skipLabel, busyText = '照合し�
   const onCamera=async()=>{
     const v=video.current,s=session.current,g=snapshot.generation;
     if(doneRef.current||busyRef.current)return;
-    if(!v||!s?.fresh(g)||hidden()){setErr(FRAME_WAIT);return;}
+    if(!v||!s||hidden()){setErr(FRAME_WAIT);return;}
     if(!begin())return;
     try{
+      if(!await s.settle(g)||hidden()){setErr(FRAME_WAIT);return;}
+      if(!mounted.current||doneRef.current)return;
       // The same frozen frame is used for matching and optional consented evidence.
       // No file input, native picker, or file save is involved in this operation.
       const frame=freezeFaceFrame(v);
-      if(!s.fresh(g)||hidden()){setErr(FRAME_WAIT);return;}
       const r=await describeFace(frame,capturePhoto);
       if(!mounted.current||doneRef.current)return;
-      if(session.current!==s||!s.usable(g)||hidden()){setErr(INTERRUPTED);return;}
+      if(!await s.settle(g)||session.current!==s||hidden()){setErr(INTERRUPTED);return;}
+      if(!mounted.current||doneRef.current)return;
       if('d'in r)finish(r.d,r.photo,'camera');else setErr(FACE_ERR[r.err]);
     }catch{if(mounted.current&&!doneRef.current)setErr(FACE_ERR.load);}
     finally{end();}
