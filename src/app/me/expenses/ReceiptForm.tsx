@@ -1,11 +1,14 @@
 'use client';
 import { useEffect, useRef, useState, useTransition } from 'react';
+import { PAYMENT_METHOD_LABELS } from '@/lib/staff-expenses';
 import { CATEGORIES, TRAVEL_KINDS } from '@/lib/expenses';
 import { shrinkImage } from '@/lib/shrink-image';
 import { submitReceiptAction } from './actions';
 export function ReceiptForm({today}:{today:string}){
  const [busy,start]=useTransition(),[file,setFile]=useState<File|null>(null),[preview,setPreview]=useState(''),[error,setError]=useState(''),[success,setSuccess]=useState(''),[kind,setKind]=useState('');
  const [values,setValues]=useState({date:today,payee:'',amount:''});
+ const [paymentMethod,setPaymentMethod]=useState('');
+ const [cardHint,setCardHint]=useState(false),[cardChecked,setCardChecked]=useState(false);
  const [readStatus,setReadStatus]=useState(''),[reading,setReading]=useState(false),[autoFields,setAutoFields]=useState<string[]>([]),[confirmed,setConfirmed]=useState(false);
  const edited=useRef(new Set<'date'|'payee'|'amount'>()),autofill=useRef(new Set<'date'|'payee'|'amount'>()),ocr=useRef<AbortController|null>(null);
  const change=(field:'date'|'payee'|'amount',value:string)=>{edited.current.add(field);setValues(v=>({...v,[field]:value}));setConfirmed(false)};
@@ -20,7 +23,7 @@ export function ReceiptForm({today}:{today:string}){
    if(r.date&&!edited.current.has('date')){patch.date=r.date;labels.push('日付');autofill.current.add('date')}
    if(r.payee&&!edited.current.has('payee')){patch.payee=r.payee;labels.push('支払先');autofill.current.add('payee')}
    if(r.amount!==undefined&&!edited.current.has('amount')){patch.amount=String(r.amount);labels.push('金額');autofill.current.add('amount')}
-   setValues(v=>({...v,...patch}));setAutoFields(labels);setConfirmed(false);
+   setValues(v=>({...v,...patch}));setAutoFields(labels);setConfirmed(false);setCardHint(!!r.cardPaymentHint);setCardChecked(false);
    setReadStatus((labels.length?labels.join('・')+'の候補を入力しました。原本と照合してください。':'自動入力できる新しい候補がありません。')+(r.warnings.length?' '+r.warnings.join('。')+'。':''));
   }catch{if(ocr.current===job&&!job.signal.aborted)setReadStatus('画像から文字を読み取れませんでした。手入力できます。')}finally{clearTimeout(timer);if(ocr.current===job){ocr.current=null;setReading(false)}}
  };
@@ -32,7 +35,7 @@ export function ReceiptForm({today}:{today:string}){
  const choose=async(f:File|undefined)=>{
   if(!f)return;
   const seq=++previewSeq.current;
-  ocr.current?.abort();ocr.current=null;setReading(false);setReadStatus('');setAutoFields([]);setConfirmed(false);
+  ocr.current?.abort();ocr.current=null;setReading(false);setReadStatus('');setAutoFields([]);setConfirmed(false);setCardHint(false);setCardChecked(false);
   const clear:Partial<typeof values>={};for(const k of autofill.current)if(!edited.current.has(k))clear[k]=k==='date'?today:'';autofill.current.clear();setValues(v=>({...v,...clear}));
   setError('');setFile(null);setPreview('');
   setPreparing(true);
@@ -45,9 +48,11 @@ export function ReceiptForm({today}:{today:string}){
   e.preventDefault();if(!file||!form.current){setError('領収書の画像を添付してください');return;}
   if(reading){setError('読み取り完了までお待ちいただくか、読み取りを中止してください');return;}
   if(autoFields.length&&!confirmed){setError('自動入力した内容を領収書と照合してください');return;}
+  if(cardHint&&!cardChecked){setError('カード決済の候補があります。個人立替か法人カード・会社払いか確認してください');return;}
   const fd=new FormData(form.current);fd.set('receipt',file);setError('');setSuccess('');
-  start(async()=>{try{const r=await submitReceiptAction(fd);if(!r.ok){setError(r.error??'申請できませんでした');return;}form.current?.reset();previewSeq.current++;setFile(null);setPreview('');setKind('');setTravelKind('');setValues({date:today,payee:'',amount:''});edited.current.clear();autofill.current.clear();setAutoFields([]);setConfirmed(false);setReadStatus('');setSuccess('申請しました。管理者の承認待ちです。')}catch{setError('申請できませんでした。履歴を確認してから再試行してください')}});
+  start(async()=>{try{const r=await submitReceiptAction(fd);if(!r.ok){setError(r.error??'申請できませんでした');return;}form.current?.reset();previewSeq.current++;setFile(null);setPreview('');setKind('');setPaymentMethod('');setTravelKind('');setValues({date:today,payee:'',amount:''});edited.current.clear();autofill.current.clear();setAutoFields([]);setConfirmed(false);setReadStatus('');setCardHint(false);setCardChecked(false);setSuccess('申請しました。管理者の承認待ちです。')}catch{setError('申請できませんでした。履歴を確認してから再試行してください')}});
  }}>
+  <p className="sub">毎月末日23:59（日本時間）までの提出は当月分、翌月1日0:00以降は翌月分になります。領収書の日付と提出月は別です。</p>
   <h2 style={{margin:'0 0 10px',fontSize:17}}>新しい申請</h2>
   <div role="group" aria-label="申請区分" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:14}}>
    <button type="button" aria-pressed={claimType==='expense'} className={'btn '+(claimType==='expense'?'primary':'')} disabled={busy} onClick={()=>{setClaimType('expense');setTravelKind('')}} style={{minHeight:48}}>経費</button>
@@ -83,12 +88,15 @@ export function ReceiptForm({today}:{today:string}){
    {claimType==='travel'?<p className="sub" style={{margin:0}}>往復・複数泊でも領収書に記載された実額を入れてください。通勤手当や日当とは別の業務上の実費です。</p>:<label>科目<select name="category" required defaultValue="" style={field}><option value="" disabled>選択してください</option>{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></label>}
    <label>{claimType==='travel'?'出張・移動の目的':'利用目的'}<input name="purpose" required maxLength={claimType==='travel'?65:200} placeholder={claimType==='travel'?'例：客先での打ち合わせ':'例：会社用の掃除用品'} style={field}/></label>
    <fieldset style={{margin:0,border:'1px solid var(--line)',borderRadius:10,padding:10}}><legend>支払方法（必須）</legend>
-    <label style={{display:'block',padding:'8px 0'}}><input type="radio" name="payment_kind" value="personal" required checked={kind==='personal'} onChange={()=>setKind('personal')}/> 個人で立替（給与と同時に精算）</label>
-    <label style={{display:'block',padding:'8px 0'}}><input type="radio" name="payment_kind" value="company" required checked={kind==='company'} onChange={()=>setKind('company')}/> 法人カード・会社払い（精算なし）</label>
+    <label style={{display:'block',padding:'8px 0'}}><input type="radio" name="payment_kind" value="personal" required checked={kind==='personal'} onChange={()=>{setKind('personal');setPaymentMethod('');setCardChecked(false)}}/> 個人で立替（給与と同時に精算）</label>
+    <label style={{display:'block',padding:'8px 0'}}><input type="radio" name="payment_kind" value="company" required checked={kind==='company'} onChange={()=>{setKind('company');setPaymentMethod('');setCardChecked(false)}}/> 法人カード・会社払い（精算なし）</label>
+    {kind&&<label style={{display:'block'}}>実際の決済手段<select name="payment_method" value={paymentMethod} onChange={e=>{setPaymentMethod(e.target.value);setCardChecked(false)}} required style={field}><option value="">選択してください</option>{(kind==='personal'?['cash','personal_card','personal_other'] as const:['company_card','company_other'] as const).map(m=><option key={m} value={m}>{PAYMENT_METHOD_LABELS[m]}</option>)}</select></label>}
     {kind==='company'&&<p className="sub">領収書のみ記録。あなたへの振込額は0円です。</p>}
    </fieldset>
+   <input type="hidden" name="card_hint" value={cardHint?'1':'0'}/>
+   {cardHint&&<label style={{display:'block',padding:12,border:'1px solid var(--line)',borderRadius:8}}><b>カード決済の可能性があります。</b><br/>カード決済でも個人カードと法人カードは区別が必要です。<br/><input type="checkbox" name="card_checked" value="yes" required checked={cardChecked} onChange={e=>setCardChecked(e.target.checked)}/> 原本・支払明細を確認し、正しい支払方法を選択しました</label>}
    {autoFields.length>0&&<label style={{display:'block',padding:'12px 10px',border:'1px solid var(--line)',borderRadius:8}}><input type="checkbox" name="ocr_confirmed" value="yes" required checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> 領収書画像と日付・支払先・金額を照合しました（自動入力は候補です）</label>}
-   <button type="submit" className="btn primary" disabled={busy||preparing||reading||!file||!kind||(autoFields.length>0&&!confirmed)} style={{width:'100%',minHeight:48}}>{busy?'申請中…':'申請する'}</button>
+   <button type="submit" className="btn primary" disabled={busy||preparing||reading||!file||!kind||!paymentMethod||(autoFields.length>0&&!confirmed)||(cardHint&&!cardChecked)} style={{width:'100%',minHeight:48}}>{busy?'申請中…':'申請する'}</button>
   </div>
   {error&&<p role="alert" className="err">{error}</p>}{success&&<p role="status" className="ok-t">{success}</p>}
  </form>;

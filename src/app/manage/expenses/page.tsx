@@ -39,6 +39,10 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
         </div>
       </div>
 
+      <section className="card" style={{padding:14,marginBottom:12}}>
+        <Link href="/manage/my-expenses" className="btn primary">自分の領収書を撮って申請する</Link>
+        <p className="sub">レシートから経費・旅費を申請できます。こちらの手入力済み経費と同じ支払いは申請しないでください。</p>
+      </section>
       <section className="ex-sum-bar" aria-label="この月の精算額">
         <div><span>現金経費精算</span><b className="num">{yen(cash)}</b><small>{d.items.length}/{MAX_ITEMS}行</small></div>
         <div><span>旅費精算</span><b className="num">{yen(travel)}</b><small>{d.travel ? '1枚' : 'なし'}</small></div>

@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { setLedgerSheetAction, rotateLedgerSecretAction } from '@/app/actions';
 import { ActionButton } from '@/components/ActionButton';
 import { useToast } from '@/components/Toast';
@@ -7,11 +8,12 @@ import { useToast } from '@/components/Toast';
 /** 台帳（スプレッドシート）のURLを登録する */
 export function SheetForm({ has }: { has: boolean }) {
   const [v, setV] = useState('');
+  const router = useRouter();
   return (
     <div className="row" style={{ gap: 8 }}>
       <input className="in" style={{ flex: '1 1 260px', minWidth: 0 }} value={v} onChange={(e) => setV(e.target.value)}
         placeholder="https://docs.google.com/spreadsheets/d/…" aria-label="台帳のスプレッドシートのURL" inputMode="url" />
-      <ActionButton className={`btn${has ? '' : ' primary'}`} action={() => setLedgerSheetAction(v)}>{has ? '登録し直す' : '登録'}</ActionButton>
+      <ActionButton className={`btn${has ? '' : ' primary'}`} action={async () => { const r = await setLedgerSheetAction(v); if (r.ok) router.refresh(); return r; }}>{has ? '登録し直す' : '登録'}</ActionButton>
     </div>
   );
 }
@@ -29,5 +31,6 @@ export function LinePreview({ text }: { text: string }) {
 }
 
 export function RotateLedgerSecret() {
-  return <ActionButton className="btn ghost" confirmText="合言葉を作り直すと、今のスクリプトは使えなくなります。作り直しますか？" action={rotateLedgerSecretAction}>合言葉を作り直す</ActionButton>;
+  const router = useRouter();
+  return <ActionButton className="btn ghost" confirmText="合言葉を作り直すと、今のスクリプトは使えなくなります。作り直しますか？" action={async () => { const r = await rotateLedgerSecretAction(); if (r.ok) router.refresh(); return r; }}>合言葉を作り直す</ActionButton>;
 }

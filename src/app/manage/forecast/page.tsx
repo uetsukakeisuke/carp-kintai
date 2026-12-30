@@ -30,7 +30,7 @@ export default async function ForecastPage() {
         <div className="card">
           <div className="k">受発注台帳</div>
           {f.ledgerAt ? <><b>{dt(f.ledgerAt)}</b><div className="sub">に届いた台帳から予測しています</div></>
-            : <><b className="warn-t">まだ届いていません</b><div className="sub">届くまでは「毎日の決まった作業」と最低人数だけで下書きを作ります{u.role === 'admin' && <>。<Link href="/manage/orders">受発注の報告</Link>で台帳とつないでください</>}</div></>}
+            : <><b className="warn-t">まだ届いていません</b><div className="sub">届くまでは「毎日の決まった作業」と最低人数だけで下書きを作ります{u.role === 'admin' && <>。<Link href="/manage/api/ledger">台帳連携の設定</Link>で台帳とつないでください</>}</div></>}
         </div>
         <div className="card">
           <div className="k">学習（実績に合わせる）</div>

@@ -13,6 +13,7 @@ import { approvedClaims, claimsReady } from '@/lib/staff-expenses-data';
 import { claimSummary } from '@/lib/staff-expenses';
 import { expenseSecret, formSync, monthData, type FormResult } from '@/lib/expenses-data';
 import { gasFormsScript } from '@/lib/gas-forms';
+import { archiveOverview, archiveSecret, archiveDestination } from '@/lib/drive-archive';
 import { ScriptBox } from '../payslips/PayslipAdmin';
 import { RotateExpenseSecret } from '../expenses/ExpenseAdmin';
 import { anomaliesFor } from '@/lib/anomaly-data';
@@ -75,7 +76,8 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
   const cash = exp ? expenseTotals(exp.items).total : 0;
   const travel = exp?.travel && travelHasContent(exp.travel) ? travelTotals(exp.travel).net : 0;
   const mine = sync?.results.find((r) => r.ym === ym);
-  const setup = admin ? { secret: await expenseSecret(), appUrl: await appUrlOf() } : null;
+  const archive=admin?await archiveOverview(ym):null;
+  const setup = admin ? { secret: await expenseSecret(), appUrl: await appUrlOf(), archiveKey: archiveSecret(), destination:archiveDestination() } : null;
 
   return (
     <>
@@ -117,9 +119,10 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
             経費・旅費は <Link href={`/manage/expenses?ym=${ym}`}>経費・旅費精算</Link> で入れた内容が入ります。
             {mine
               ? <span className={mine.status === 'error' || mine.status === 'edited' || mine.status === 'exists' ? 'warn-t' : 'ok-t'}>　ドライブ（給与報告／{mine.folder ?? names.folder}）：{STATUS[mine.status]}（{dt(new Date(sync!.at))}）{mine.url && <> <a href={mine.url} target="_blank" rel="noopener noreferrer">開く</a></>}</span>
-              : sync ? <>　ドライブへの保存は、今月分と（支給日までは）先月分です。</> : <>　下の「ドライブに毎月自動で保存する」を設定すると、ドライブにも自動で保存されます。</>}
+              : sync ? <>　ドライブへの自動保存は、今月分と（支給日までは）先月分です。</> : <>　下の「ドライブに毎月自動で保存する」を設定すると、ドライブにも自動で保存されます。</>}
           </p>
         ) : <p className="sub" style={{ margin: 0 }}>経費精算・旅費精算のシートは、上塚さんが出力したときだけ中身が入ります。</p>}
+        {archive&&<p className="sub" style={{margin:0}}><b>Excel出力コピーのドライブ保管：</b>{archive.enabled?`保管済み ${archive.archived}件・保管待ち ${archive.pending}件（既存会社GASから1時間ごと）`:'連携停止中。Excelは端末にのみ出力されます。'}</p>}
       </section>
 
       {warnings.length > 0 && <div className="banner warn"><span><b>退勤の打刻がない勤務が{warnings.length}件あり、報告から除いています。</b>　「勤怠実績」で修正申請を承認してから出力してください：{warnings.slice(0, 6).map((w) => `${w.name} ${dateLabel(w.date)}`).join('、')}{warnings.length > 6 ? ' ほか' : ''}</span></div>}
@@ -158,17 +161,18 @@ export default async function ReportPage({ searchParams }: { searchParams: Promi
           <details className="card ex-setup">
             <summary><b>ドライブに毎月自動で保存する</b>{sync ? <span className="ok-t">（設定済み）</span> : <span className="sub">（はじめに1回だけ）</span>}</summary>
             <p className="sub" style={{ margin: '8px 0 10px' }}>
-              マイドライブの「給与報告」フォルダの中の「{names.folder}」のようなフォルダに、「{names.file}」の名前で1時間ごとに保存します。
-              新しい月になると、その月のフォルダとファイルを自動で作ります。中身が変わったときだけ保存し直し、ドライブで手で直したファイルや、前からある同じ名前のファイルは上書きしません。
+              支給月の既存フォルダ（例：{names.folder}）があれば再利用し、新規のみ「{names.folder.replace('支給分','dot')}」を作成します。同月フォルダが複数ある場合は保存を停止します。領収証は同じ支給月の配下の「領収証」フォルダへ保管します。ドライブで手で直したファイルは上書きしません。
+              管理者が出力したExcelの正確なコピーも同じ支給月のフォルダに別名で保存します。給与Excel・領収証とも既存の「リンクを知っている全員・閲覧者（検索不可）」共有を維持します。新規の公開権限は付けず、検索可能・編集可能・確認不能な共有は保存を停止します。リンク共有には個人情報が含まれるため、リンクの取り扱いに注意してください。
             </p>
             <ol className="steps">
-              <li>「給与報告」フォルダがある会社の Google アカウントで <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener noreferrer">script.google.com（新しいプロジェクト）</a> を開く</li>
-              <li>最初から入っている文字をすべて消し、下のスクリプトを「コピー」して貼り付け、保存（💾）</li>
+              <li>会社の Google アカウントで既存の給与報告 Apps Script プロジェクトを開く（別のプロジェクトを作らない）</li>
+              <li>既存スクリプトをバックアップし、下のスクリプトに差し替え、保存（💾）</li>
               <li>上の関数の選択欄で <b>setup</b> を選んで「実行」→ Google の許可画面で「許可」（ドライブにファイルを作るための許可です）</li>
               <li>この画面を開き直すと「ドライブ：新しく作りました」と出ます。以後は1時間ごとに保存されます</li>
             </ol>
-            <div style={{ marginTop: 10 }}><ScriptBox code={gasFormsScript(setup.appUrl, setup.secret)} /></div>
-            <p className="sub" style={{ margin: '8px 0 0' }}>スクリプトの中の合言葉（SECRET）は、給与報告フォーム（給与・経費の中身）を受け取るための鍵です。他の人に見せないでください。漏れたときは作り直して、スクリプトを貼り替えてください。</p>
+            <p className="sub">{setup.archiveKey?'領収証・Excel出力の保管許可あり。既存会社GASを更新した場合、1時間以内を目安に処理します。':'領収証・Excel出力の保管連携は停止中です。現在は従来の給与報告保存のみ。'}</p>
+            {setup.destination?<div style={{ marginTop: 10 }}><ScriptBox code={gasFormsScript(setup.appUrl, setup.secret, setup.archiveKey, setup.destination)} /></div>:<p className="sub">ドライブ保存先が未設定のため、新しいスクリプトの発行を停止しています。既存の給与報告GASはそのまま利用できます。</p>}
+            <p className="sub" style={{ margin: '8px 0 0' }}>スクリプトの中の合言葉（SECRET）は給与報告、ARCHIVE_SECRETは領収証・出力コピー専用の鍵です。他の人に見せないでください。漏れたときは作り直して、スクリプトを貼り替えてください。</p>
             <div style={{ marginTop: 8 }}><RotateExpenseSecret /></div>
           </details>
         )}
