@@ -2,6 +2,7 @@ import 'server-only';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import JSZip from 'jszip';
+import { DOMParser } from '@xmldom/xmldom';
 import { createHash } from 'node:crypto';
 import { recalcOnLoad, writeCells, type CellValue } from './xlsx';
 import { formNames, reportSheets, type SheetCells } from './expenses';
@@ -12,7 +13,7 @@ import { allocatePayrollExpenses, addPayrollExpenseColumn } from './payroll-expe
 import type { Claim } from './staff-expenses';
 import { sql } from './db';
 import { listStaff, listStores, punchesBetween, ratesFor } from './data';
-import { buildReportRows, type ReportRow } from './calc';
+import { buildReportRows, nightPremium, type ReportRow } from './calc';
 import { daysInMonth, ymd, jstParts } from './time';
 
 export const FIRST_ROW = 19;  // アルバイト・パート欄の1行目
@@ -63,6 +64,7 @@ export async function buildReportXlsx(rows: ReportRow[], header: { m: number; la
     s('G', Math.floor(d.regularMin / 60)); s('H', d.regularMin % 60);
     if (d.overtimeMin) { s('I', Math.floor(d.overtimeMin / 60)); s('J', d.overtimeMin % 60); }
     s('K', d.hourly);
+    if (d.nightMin) s('P', nightPremium(d)); // ひな形の既存「深夜手当」欄
     if (d.transport) { s('R', d.commuteMeans ?? '電車'); s('S', d.transport); }
     s('M', { f: `ROUND(((G${r}+H${r}/60)*K${r}),0)+(F${r}*L${r})` });
     s('N', { f: `ROUND((ROUND(K${r}*1.25,3)*(I${r}+J${r}/60)+ROUND(L${r}/8*1.25,3)*(I${r}+J${r}/60)),0)` });
@@ -70,6 +72,29 @@ export async function buildReportXlsx(rows: ReportRow[], header: { m: number; la
     s('W', { f: `M${r}+N${r}+O${r}+P${r}+Q${r}+V${r}` });
     s('Z', '有・無'); s('AA', '有・無');
   });
+  // 仮計算の額は Excel を単独で読む担当にも分かるよう、既存の金額・式を変えず
+  // 空欄の16行目で注意する。ひな形が変わり既存値・結合を含むときは上書きしない。
+  const estimated = rows.flatMap((r,i)=>r.nightEstimated && r.nightMin ? [FIRST_ROW+i] : []);
+  if (estimated.length) {
+    const doc = new DOMParser().parseFromString(await zip.file('xl/worksheets/sheet1.xml')!.async('string'),'application/xml');
+    const ns = doc.documentElement.namespaceURI!;
+    const refs = ['F16','P16','R16'];
+    const originals = Array.from(doc.getElementsByTagNameNS(ns,'c'));
+    const colN = (s:string)=>[...s].reduce((n,ch)=>n*26+ch.charCodeAt(0)-64,0);
+    for (const ref of refs) {
+      const c=originals.find(x=>x.getAttribute('r')===ref);
+      const col=colN(ref.slice(0,-2));
+      const merged=Array.from(doc.getElementsByTagNameNS(ns,'mergeCell')).some(m=>{
+        const x=/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(m.getAttribute('ref')??'');
+        return !!x && colN(x[1])<=col && col<=colN(x[3]) && Number(x[2])<=16 && 16<=Number(x[4]);
+      });
+      if (merged || c && ['v','f','is'].some(tag=>c.getElementsByTagNameNS(ns,tag).length))
+        throw Error('給与報告ひな形の深夜手当注意欄が既に使用されています。');
+    }
+    set('F16','深夜手当の仮額あり。給与確定前に休憩時間帯を確認してください。');
+    set('P16','※仮額あり');
+    set('R16','仮額行：'+estimated.slice(0,4).map(r=>'P'+r).join('、')+(estimated.length>4?' ほか'+(estimated.length-4)+'行':''));
+  }
   await writeCells(zip, 'xl/worksheets/sheet1.xml', cells);
 
   // 現金経費精算・旅費精算
