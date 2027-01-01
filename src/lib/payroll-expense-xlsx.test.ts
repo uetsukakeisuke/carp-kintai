@@ -88,3 +88,13 @@ describe('給与報告・立替精算の照合',()=>{
    expect(val(main,'AB17')).toBeNull(); expect(val(main,'AB19')).toBeNull(); expect(zip.file('xl/worksheets/sheet4.xml')).toBeNull();
  });
 });
+
+it('深夜割増は既存P列、残業・経費の列は独立したまま',async()=>{
+  const zip=await JSZip.loadAsync(await buildReportXlsx([{...rows[0],nightMin:240}],{m:1,last:31,payM:2,payD:10},[],{month,claims}));
+  const main=cellMap(await zip.file('xl/worksheets/sheet1.xml')!.async('string'));
+  expect(val(main,'P17')).toBe('深夜手当');
+  expect(val(main,'P19')).toBe(1200);
+  expect(val(main,'O19')).toBeNull();
+  expect(val(main,'W19')).toBe('=M19+N19+O19+P19+Q19+V19');
+  expect(val(main,'AB19')).toBe(3000);
+});

@@ -12,7 +12,7 @@ import { pairedBreaks, validateBreakPairs } from '@/lib/break-duration';
 import { unresolvedPriorPunches } from '@/lib/prior-punch-data';
 import { shiftDeviation, deviationText } from '@/lib/shift-deviation';
 import { reqLabels } from '@/components/PunchLog';
-import { minWageAt, wageAt, canPunch, autoBreakDay, type PunchKind } from '@/lib/calc';
+import { minWageAt, wageAt, canPunch, autoBreakDay, nightWarningAt, NIGHT_WORK_WARNING, type PunchKind } from '@/lib/calc';
 import { cleanParts, type Part } from '@/lib/shift-parts';
 import { validateBulkShift } from '@/lib/shift-bulk';
 import { validateAttendanceBulk, type AttendanceTarget, type AttendanceInput } from '@/lib/attendance-bulk';
@@ -58,7 +58,7 @@ export async function changePinAction(current: string, next: string): Promise<Re
 // ---------- 打刻 ----------
 function punchMessage(kind: PunchKind, minute: number) {
   const h = Math.floor(minute / 60), m = String(minute % 60).padStart(2, '0');
-  return `${PUNCH_LABEL[kind]} ${h}:${m} を記録しました`;
+  return `${PUNCH_LABEL[kind]} ${h}:${m} を記録しました` + (nightWarningAt(minute) ? `。 ${NIGHT_WORK_WARNING}` : '');
 }
 const CODE_ERR = '打刻コードが違います。もう一度入力してください。';
 // 顔の確認は端末の中で行い、結果だけを受け取る

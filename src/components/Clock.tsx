@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { nightWarningAt, NIGHT_WORK_WARNING } from '@/lib/calc';
 
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
 function parts() {
@@ -10,9 +11,12 @@ export function Clock() {
   const [p, setP] = useState<ReturnType<typeof parts> | null>(null);
   useEffect(() => { setP(parts()); const t = setInterval(() => setP(parts()), 1000); return () => clearInterval(t); }, []);
   return (
+    <>
     <div className="clockbig" aria-live="off">
       <div className="cd">{p?.md ?? ' '}</div>
       <div className="ct num">{p ? <>{p.h}:{p.m}<small>:{p.s}</small></> : '--:--'}</div>
     </div>
+    {p && nightWarningAt(Number(p.h)*60+Number(p.m),30) && <div className="banner warn" role="alert"><span>{NIGHT_WORK_WARNING}</span></div>}
+    </>
   );
 }

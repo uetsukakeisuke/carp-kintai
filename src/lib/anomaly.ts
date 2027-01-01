@@ -1,6 +1,6 @@
 // 勤怠の自動チェック：打刻の押し忘れや不自然な勤怠を、決まったルールと「その人のいつもの時間」から見つける。
 // 人の目で見ていたものを機械で拾い、確認が必要なものだけを出す（給与計算の前に見る）。
-import { summarizeDay, autoBreakDay, type PunchKind } from './calc';
+import { summarizeDay, autoBreakDay, NIGHT_PAY_FROM, type PunchKind } from './calc';
 import { isProvisionalOut } from './work-rules';
 import { needsFaceReview, faceEventText } from './punch-face-detail';
 
@@ -73,7 +73,8 @@ export function findAnomalies(opts: { punches: P[]; shifts: S[]; history?: P[]; 
     else if (sum.complete && !sum.breakAuto && sum.workMin > 360 && sum.breakMin < 45) add(sid, date, 'warn', 'break_short', `実働 ${h(sum.workMin)} で休憩 ${sum.breakMin}分（6時間を超えるときは45分以上必要）`);
     if (sum.complete && sum.workMin < 15) add(sid, date, 'warn', 'short', `実働 ${sum.workMin}分しかありません（間違えて押した？）`);
     if (sum.firstIn !== null && span > 13 * 60) add(sid, date, 'bad', 'long', `出勤から ${h(span)} たっています（退勤の押し忘れ？）`);
-    if (list.some((p) => p.minute < 6 * 60 || p.minute >= 22 * 60)) add(sid, date, 'info', 'late_night', `${list.filter((p) => p.minute < 360 || p.minute >= 1320).map((p) => hm(p.minute)).join('・')} の打刻があります`);
+    if (sum.nightMin > 0) add(sid,date,'warn','late_night',`深夜勤務 ${h(sum.nightMin)}${sum.nightEstimated?'（休憩の時間帯未確認・上限の仮計算）':''}：原則避け、実績と深夜手当を給与確定前に確認してください${date<NIGHT_PAY_FROM?'（旧月の報告は自動変更しません）':''}`);
+    else if (list.some((p) => p.minute < 6 * 60 || p.minute >= 22 * 60)) add(sid, date, 'info', 'late_night', `${list.filter((p) => p.minute < 360 || p.minute >= 1320).map((p) => hm(p.minute)).join('・')} の打刻があります`);
     if (!sh && sum.firstIn !== null) add(sid, date, 'info', 'no_shift', 'シフトがない日に勤務しています（代わり・追加なら問題なし）');
     if (sh && sum.firstIn !== null && Math.abs(sum.firstIn - sh.start_min) >= 90) add(sid, date, 'warn', 'far_in', `シフト ${hm(sh.start_min)} に対して出勤 ${hm(sum.firstIn)}`);
     if (sh && sum.lastOut !== null && sum.lastOut - sh.end_min >= 90) add(sid, date, 'warn', 'far_out', `シフト終わり ${hm(sh.end_min)} に対して退勤 ${hm(sum.lastOut)}`);

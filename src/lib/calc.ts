@@ -8,6 +8,16 @@ export interface MinWage { effective_from: string; hourly: number }
 
 export const NIGHT_START = 22 * 60; // 22:00
 export const NIGHT_END = 29 * 60;   // 翌 5:00
+export const NIGHT_PAY_FROM = '2027-01-01'; // 過去の給与報告は自動で変更しない。別途確認する。
+export const NIGHT_WORK_WARNING = '⚠️ 深夜勤務（22:00〜翌5:00）は原則避けてください。必要な場合は管理者に確認し、実際の勤務は正しく打刻してください。';
+export function nightWarningAt(minute: number, advance = 0): boolean {
+  const m = ((minute % 1440) + 1440) % 1440;
+  return m >= NIGHT_START - advance || m < 5 * 60;
+}
+/** 勤務日当日の早朝と、翌日5時までの深夜帯。 */
+export function nightOverlap(a:number,b:number):number {
+  return overlap(a,b,0,5*60) + overlap(a,b,NIGHT_START,NIGHT_END);
+}
 export const DAILY_LIMIT = 8 * 60;  // 1日8時間
 
 export function overlap(a: number, b: number, c: number, d: number): number {
@@ -78,7 +88,8 @@ export interface DaySummary {
   workMin: number;     // 実働（全区間の合計、休憩を除く）
   breakMin: number;
   breakAuto: boolean;  // 休憩を自動で引いた日（入力した休憩ではない）
-  nightMin: number;    // 22:00〜翌5:00 の実働
+  nightMin: number;    // 22:00〜翌5:00 の実働（時刻未確認の休憩は上限で仮計算）
+  nightEstimated: boolean; // 休憩の時間帯未確認で深夜時間が変わり得る
   regularMin: number;  // 1日8時間までの実働
   overtimeMin: number; // 1日8時間を超えた実働
   state: DayState;
@@ -135,11 +146,12 @@ export function summarizeDay(
     breakMin = Math.min(workMin, entered ?? Math.max(0, autoBreak(workMin) - gap));
     workMin -= breakMin;
   }
-  // 深夜（22:00〜翌5:00）の実働：区間の深夜帯から、深夜帯に取った休憩を差し引く
-  const nightMin = segments.reduce(
-    (a, s) => a + overlap(s.start, s.end, NIGHT_START, NIGHT_END) - s.breaks.reduce((b, [x, y]) => b + overlap(x, y, NIGHT_START, NIGHT_END), 0),
-    0,
-  );
+  // 自動休憩日の休憩は分数だけの申請もある。仮時刻を実際の深夜休憩と断定しない。
+  // 休憩位置が不明なら過少支給を避ける上限で計算し、管理者に確認を促す。
+  const rawNight = segments.reduce((a,s)=>a+nightOverlap(s.start,s.end),0);
+  const knownNightBreak = auto ? 0 : segments.reduce((a,s)=>a+s.breaks.reduce((b,[x,y])=>b+nightOverlap(x,y),0),0);
+  const nightMin = Math.max(0, Math.min(workMin,rawNight-knownNightBreak));
+  const nightEstimated = auto && breakMin > 0 && nightMin > Math.max(0,rawNight-breakMin);
   const firstInP = list.find((p) => p.kind === 'in') ?? null;
   const last = list.length ? list[list.length - 1] : null;
   const closed = !!last && last.kind === 'out' && !!firstInP;
@@ -153,7 +165,7 @@ export function summarizeDay(
     workMin,
     breakMin,
     breakAuto,
-    nightMin,
+    nightMin, nightEstimated,
     regularMin: Math.min(workMin, DAILY_LIMIT),
     overtimeMin: Math.max(0, workMin - DAILY_LIMIT),
     state,
@@ -204,6 +216,8 @@ export interface ReportRow {
   staffId: number; // 同姓同名・分割時給の行でも本人を一意に照合する
   store: string; name: string; employment: string; days: number;
   regularMin: number; overtimeMin: number; hourly: number;
+  nightMin?: number; // 割増の対象分（通常・残業の実働には既に含まれる）
+  nightEstimated?: boolean;
   commuteMeans: string | null; transport: number;
   /** その時給で働いた最初と最後の日（月の途中で時給が変わった人の行を見分ける） */
   firstDate?: string; lastDate?: string;
@@ -220,16 +234,17 @@ export function buildReportRows(input: {
   const rows: ReportRow[] = [];
   const warnings: { staffId: number; name: string; date: string }[] = [];
   for (const st of input.staff) {
-    const groups = new Map<number, { days: number; reg: number; ot: number; first: string; last: string }>();
+    const groups = new Map<number, { days: number; reg: number; ot: number; night: number; nightEstimated: boolean; first: string; last: string }>();
     for (const d of input.days.filter((x) => x.staffId === st.id).sort((a, b) => a.date.localeCompare(b.date))) {
       if (!d.punches.some((p) => p.kind === 'in')) continue;
       const s = summarizeDay(d.punches, { isPast: true, date: d.date });
       if (!s.complete) { warnings.push({ staffId: st.id, name: st.name, date: d.date }); continue; }
       const w = wageAt(st.rates, d.date);
       if (w === null) { warnings.push({ staffId: st.id, name: st.name, date: d.date }); continue; }
-      const g = groups.get(w) ?? { days: 0, reg: 0, ot: 0, first: d.date, last: d.date };
+      const g = groups.get(w) ?? { days: 0, reg: 0, ot: 0, night: 0, nightEstimated: false, first: d.date, last: d.date };
       g.last = d.date;
       g.days++; g.reg += s.regularMin; g.ot += s.overtimeMin;
+      if(d.date >= NIGHT_PAY_FROM) { g.night += s.nightMin; g.nightEstimated ||= s.nightEstimated; }
       groups.set(w, g);
     }
     // 通勤手当はフォームの式で「日額×その行の出勤日数」になるので、時給ごとに分けたどの行にも日額を入れる
@@ -237,6 +252,7 @@ export function buildReportRows(input: {
       rows.push({
         staffId: st.id, store: st.store, name: st.name, employment: st.employment, days: g.days,
         regularMin: g.reg, overtimeMin: g.ot, hourly,
+        ...(g.night>0 ? {nightMin:g.night, ...(g.nightEstimated?{nightEstimated:true}:{})} : {}),
         commuteMeans: st.transport ? st.commuteMeans ?? '電車' : null,
         transport: st.transport,
         ...(groups.size > 1 ? { firstDate: g.first, lastDate: g.last } : {}),
@@ -246,13 +262,16 @@ export function buildReportRows(input: {
   return { rows, warnings };
 }
 
+/** 時給×25%×深夜時間。残業割増と重なる場合にも別々に加算する。円未満四捨五入。 */
+export const nightPremium = (r: Pick<ReportRow,'hourly'|'nightMin'>) => Math.round(r.hourly * 0.25 * ((r.nightMin ?? 0)/60));
+
 /** フォームの計算式と同じ総支給額（確認表示用） */
 export function reportGross(r: ReportRow): number {
   const h = Math.floor(r.regularMin / 60), m = r.regularMin % 60;
   const oh = Math.floor(r.overtimeMin / 60), om = r.overtimeMin % 60;
   const base = Math.round((h + m / 60) * r.hourly);
   const ot = Math.round(Math.round(r.hourly * 1.25 * 1000) / 1000 * (oh + om / 60));
-  return base + ot + r.transport * r.days;
+  return base + ot + nightPremium(r) + r.transport * r.days;
 }
 
 /**
