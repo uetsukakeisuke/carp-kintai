@@ -263,7 +263,7 @@ export function buildReportRows(input: {
 }
 
 /** 時給×25%×深夜時間。残業割増と重なる場合にも別々に加算する。円未満四捨五入。 */
-export const nightPremium = (r: Pick<ReportRow,'hourly'|'nightMin'>) => Math.round(r.hourly * 0.25 * ((r.nightMin ?? 0)/60));
+export const nightPremium = (r: Pick<ReportRow,'hourly'|'nightMin'>) => Math.round(r.hourly * (r.nightMin ?? 0) / 240);
 
 /** フォームの計算式と同じ総支給額（確認表示用） */
 export function reportGross(r: ReportRow): number {

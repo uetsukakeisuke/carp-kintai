@@ -76,3 +76,13 @@ describe('深夜警告と給与報告',()=>{
    expect(sum([p('in',1320),p('out',1740)])).toMatchObject({workMin:375,nightMin:375,nightEstimated:false});
  });
 });
+
+it('割増の0.5円境界を二重除算の浮動小数誤差で切り捨てない',()=>{
+  expect(nightPremium({hourly:900,nightMin:130})).toBe(488);
+  // 小数部分が0.5となる整数の組のみ独立に期待値照合。
+  for(let hourly=900; hourly<=2500; hourly++) for(let min=1; min<=3000; min++){
+    const numerator=hourly*min;
+    if(numerator%240===120 && nightPremium({hourly,nightMin:min})!==Math.floor(numerator/240)+1)
+      throw new Error('深夜手当の丸めが不一致');
+  }
+});

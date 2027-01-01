@@ -98,3 +98,23 @@ it('深夜割増は既存P列、残業・経費の列は独立したまま',asyn
   expect(val(main,'W19')).toBe('=M19+N19+O19+P19+Q19+V19');
   expect(val(main,'AB19')).toBe(3000);
 });
+
+it('Excelだけでも深夜手当の仮額と対象行が分かり、数値・式・ABを変えない',async()=>{
+  const zip=await JSZip.loadAsync(await buildReportXlsx([{...rows[0],nightMin:90,nightEstimated:true}, {...rows[1],nightMin:30}],{m:1,last:31,payM:2,payD:10},[],{month,claims}));
+  const main=cellMap(await zip.file('xl/worksheets/sheet1.xml')!.async('string'));
+  expect(val(main,'F16')).toContain('給与確定前');
+  expect(val(main,'P16')).toBe('※仮額あり');
+  expect(val(main,'R16')).toBe('仮額行：P19');
+  expect(val(main,'P17')).toBe('深夜手当');
+  expect(val(main,'P19')).toBe(450);
+  expect(val(main,'P20')).toBe(169);
+  expect(val(main,'W19')).toBe('=M19+N19+O19+P19+Q19+V19');
+  expect(val(main,'AB19')).toBe(3000);
+});
+it('仮額が無い場合、旧月や確定値に仮額警告を追加しない',async()=>{
+  const zip=await JSZip.loadAsync(await buildReportXlsx(rows,header,[],{month,claims}));
+  const main=cellMap(await zip.file('xl/worksheets/sheet1.xml')!.async('string'));
+  expect(val(main,'F16')).toBeNull();
+  expect(val(main,'P16')).toBeNull();
+  expect(val(main,'R16')).toBeNull();
+});
