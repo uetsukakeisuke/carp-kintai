@@ -3,7 +3,7 @@ export const PAYMENT_METHOD_LABELS={cash:'個人現金',personal_card:'個人カ
 export type PaymentMethod=keyof typeof PAYMENT_METHOD_LABELS;
 export type PaymentKind = 'personal'|'company';
 export type ClaimStatus = 'pending'|'approved'|'rejected';
-export type Claim = {id:number;staff_id:number;staff_name:string;receipt_date:string;payee:string;category:Category;purpose:string;amount:number;payment_kind:PaymentKind;status:ClaimStatus;pay_month:string|null;reject_reason:string|null;created_at:Date|string;settled_at?:Date|string|null;duplicate?:boolean;submission_month?:string|null;card_payment_hint?:boolean;payment_method?:PaymentMethod|null};
+export type Claim = {id:number;staff_id:number;staff_name:string;receipt_date:string;payee:string;category:Category;purpose:string;amount:number;payment_kind:PaymentKind;status:ClaimStatus;pay_month:string|null;reject_reason:string|null;created_at:Date|string;settled_at?:Date|string|null;duplicate?:boolean;submission_month?:string|null;admin_pay_month?:string|null;card_payment_hint?:boolean;payment_method?:PaymentMethod|null};
 export type ClaimInput = {receipt_date:string;payee:string;payee_key:string;category:Category;purpose:string;amount:number;payment_kind:PaymentKind;card_payment_hint:boolean;payment_method:PaymentMethod|null};
 const clean=(v:unknown,n:number)=>typeof v==='string'?v.trim().replace(/[\r\n\t]+/g,' ').slice(0,n):'';
 export const payeeKey=(v:string)=>v.normalize('NFKC').toLowerCase().replace(/[\s　]+/g,'');
@@ -42,6 +42,12 @@ export function allowedPayMonth(month:string,today:string,payDay:number){
  if(!isYm(month))return false;
  const cur=today.slice(0,7),[y,m]=cur.split('-').map(Number),prev=new Date(Date.UTC(y,m-2,1)).toISOString().slice(0,7);
  return month===cur || (month===prev&&Number(today.slice(8,10))<=payDay);
+}
+/** Admin own-receipt form only: the still-open previous month's receipt may be settled in that month.
+ * Receipt date is never a submission date. General staff always retain the actual submission month. */
+export function adminReceiptPayMonth(receiptDate:string,today:string,payDay:number):string {
+ const current=today.slice(0,7),month=receiptDate.slice(0,7);
+ return isDay(receiptDate)&&receiptDate<=today&&month!==current&&Number.isInteger(payDay)&&payDay>=1&&payDay<=28&&allowedPayMonth(month,today,payDay)?month:current;
 }
 export function claimSummary(rows:Claim[]){
  const map=new Map<number,{staff_id:number;name:string;reimbursement:number;settled:number;company:number;count:number}>();

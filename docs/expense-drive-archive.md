@@ -28,3 +28,6 @@ Google公式のpermissionsリソース: https://developers.google.com/workspace/
 ## 検証の範囲
  
 生成GASのローカル擬似Drive／実APIルートとPGliteの架空データ検証のみ。実際のGoogle Apps Scriptのコード更新、鍵発行、Drive API権限追加、実領収証取得、実Excel保存、本番DB・GitHub・Vercelの変更は行っていない。旧プロジェクトの環境でGAS実行時のDrive権限メタデータの形と既存共有の継承が実際に想定どおりかは未確認。実証完了後にのみ実運用開始する。
+
+### 管理者本人の前月精算
+管理画面「自分の領収書申請」だけ、支給日（設定値）までに受け付けた前月領収書を、別の不変の `admin_pay_month` で前月精算・同月のDrive領収証フォルダに振り分ける。実際の受付日時と `submission_month` は変えず、一般スタッフの月末締めも変更しない。承認・重複防止・法人カード精算0円・支払確認は従来の経路を使う。migration032適用後にアプリを更新すること。

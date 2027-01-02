@@ -20,13 +20,14 @@ const req=(suffix='',token:string|null=secret,body?:unknown)=>new Request('https
  ...(body===undefined?{}:{body:JSON.stringify(body)})});
 beforeAll(async()=>{
  mock.db=db;
- await db.exec("create role anon;create role authenticated;create table staff(id integer primary key,name text);insert into staff values(1,'架空太郎'),(2,'管理架空');create table settings(id integer primary key,pay_day integer);insert into settings values(1,10);");
+ await db.exec("create role anon;create role authenticated;create table staff(id integer primary key,name text,role text,active boolean);insert into staff values(1,'架空太郎','staff',true),(2,'管理架空','admin',true);create table settings(id integer primary key,pay_day integer);insert into settings values(1,10);");
  await db.exec(readFileSync('db/migrations/021_staff_expense_claims.sql','utf8'));
  await db.query(`insert into staff_expense_claims(id,staff_id,receipt_date,payee,payee_key,category,purpose,amount,payment_kind,image_name,image_mime,image_data,image_hash,created_at)
  values(91,1,'2026-11-01','仮','仮','消耗品費','架空',1000,'company','r.png','image/png',$1,$2,'2026-12-31 14:59:59+00'),
  (92,1,'2026-12-01','仮','仮','消耗品費','架空',2000,'personal','r.png','image/png',decode('06','hex'),$3,'2026-12-31 15:00:00+00')`,[rec,hash,sha(Buffer.from([6]))]);
  await db.exec(readFileSync('db/migrations/030_expense_submission_month.sql','utf8'));
  await db.exec(readFileSync('db/migrations/031_expense_drive_archive.sql','utf8'));
+ await db.exec(readFileSync('db/migrations/032_admin_expense_pay_month.sql','utf8'));
 },120000);
 beforeEach(()=>{
  process.env.DRIVE_ARCHIVE_SECRET=secret;process.env.DRIVE_ARCHIVE_ENABLED='1';process.env.DRIVE_ARCHIVE_ROOT_ID='synthetic-root-folder-123';process.env.DRIVE_ARCHIVE_OWNER='owner@example.invalid';mock.date='2027-01-01';
@@ -93,4 +94,13 @@ it('new archival tables deny anonymous and ordinary authenticated access',async(
  expect(r.rows).toEqual([{relrowsecurity:true},{relrowsecurity:true}]);
  const a=await db.query("select has_table_privilege('anon','expense_drive_exports','SELECT') a,has_table_privilege('authenticated','expense_drive_receipts','SELECT') b");
  expect(a.rows[0]).toEqual({a:false,b:false});
+});
+
+it('new administrator December expense archives to December while preserving the real January submission',async()=>{
+ await db.exec("create function public.clock_timestamp() returns timestamptz language sql stable as $$select '2027-01-02 03:00:00+00'::timestamptz$$; set search_path=public,pg_catalog");
+ const r=await db.query(`insert into staff_expense_claims(id,staff_id,receipt_date,payee,payee_key,category,purpose,amount,payment_kind,image_name,image_mime,image_data,image_hash,payment_method,admin_pay_month)
+ values(93,2,'2026-12-28','架空','架空','消耗品費','架空',1000,'personal','r.png','image/png',decode('07','hex'),$1,'cash','2026-12') returning submission_month,admin_pay_month`,[sha(Buffer.from([7]))]);
+ expect(r.rows[0]).toEqual({submission_month:'2027-01',admin_pay_month:'2026-12'});
+ const m=await (await GET(req())).json();
+ expect(m.receipts.find((x:{id:number})=>x.id===93)).toMatchObject({ym:'2026-12',folder:'270110支給分',person:'管理架空'});
 });

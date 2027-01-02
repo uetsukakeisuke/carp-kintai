@@ -1,15 +1,17 @@
 'use client';
 import { useState,useTransition } from 'react';
 import { decideReceiptAction, markReceiptSettledAction, revokeReceiptApprovalAction } from './actions';
-export function Review({id,month,company,duplicate}:{id:number;month:string;company:boolean;duplicate?:boolean}){
- const [busy,start]=useTransition(),[reason,setReason]=useState(''),[err,setErr]=useState(''),[seen,setSeen]=useState(false);
- function act(d:'approved'|'rejected'){setErr('');start(async()=>{try{const r=await decideReceiptAction(id,d,month,reason,seen);if(!r.ok)setErr(r.error??'処理できませんでした')}catch{setErr('処理結果を確認してから再試行してください')}})}
+export function Review({id,month,company,duplicate,closedAdminMonth=false,priorAdminMonth=false}:{id:number;month:string;company:boolean;duplicate?:boolean;closedAdminMonth?:boolean;priorAdminMonth?:boolean}){
+ const [busy,start]=useTransition(),[reason,setReason]=useState(''),[err,setErr]=useState(''),[seen,setSeen]=useState(false),[closedChecked,setClosedChecked]=useState(false),[priorChecked,setPriorChecked]=useState(false),[approvalMemo,setApprovalMemo]=useState('');
+ function act(d:'approved'|'rejected'){setErr('');start(async()=>{try{const r=await decideReceiptAction(id,d,month,reason,seen,closedAdminMonth&&closedChecked,priorAdminMonth&&!closedAdminMonth&&priorChecked,approvalMemo);if(!r.ok)setErr(r.error??'処理できませんでした')}catch{setErr('処理結果を確認してから再試行してください')}})}
  return <div style={{display:'grid',gap:8,marginTop:10}}>
+  {closedAdminMonth?<><p className="err">締済みのため承認できません。実際の振込・発行済みの給与報告・経理記録に含まれていないことを確認し、未精算なら差戻して当月分として再申請してください。</p><label><input type="checkbox" checked={closedChecked} onChange={e=>setClosedChecked(e.target.checked)}/> 既存支払い・給与報告・経理記録に含まれていないことを確認しました</label></>:<>
   {duplicate&&<p className="err">同日・同額・同じ支払先の既存経費または承認済み申請あり。重複確認が必要です。</p>}
   <label><input type="checkbox" checked={seen} onChange={e=>setSeen(e.target.checked)}/> 領収書と支払方法を照合しました（{company?'会社払い・精算0円':'個人立替'})</label>
-  <button className="btn primary" disabled={busy||!seen||(!company&&duplicate)} onClick={()=>act('approved')}>{month}分で{company?'記録承認（精算0円）':'精算承認'}</button>
+  {priorAdminMonth&&<><p className="err">実際の振込・既発行の給与報告・経理記録に含まれている場合は承認しないでください。含まれていないことを照合してから確認してください。発行済みの報告を上書きしません。</p><label><input type="checkbox" checked={priorChecked} onChange={e=>setPriorChecked(e.target.checked)}/> 実際の支払・発行済み給与報告・経理記録に含まれていないことを確認しました</label><input value={approvalMemo} onChange={e=>setApprovalMemo(e.target.value)} maxLength={300} aria-label="前月精算の照合メモ" placeholder="前月精算の照合理由・確認メモ"/></>}
+  <button className="btn primary" disabled={busy||!seen||(!company&&duplicate)||(priorAdminMonth&&(!priorChecked||!approvalMemo.trim()))} onClick={()=>act('approved')}>{month}分で{company?'記録承認（精算0円）':'精算承認'}</button></>}
   <input value={reason} onChange={e=>setReason(e.target.value)} maxLength={300} placeholder="差戻し理由" aria-label="差戻し理由"/>
-  <button className="btn" disabled={busy||!reason.trim()} onClick={()=>act('rejected')}>差戻し</button>
+  <button className="btn" disabled={busy||!reason.trim()||(closedAdminMonth&&!closedChecked)} onClick={()=>act('rejected')}>差戻し</button>
   {err&&<p role="alert" className="err">{err}</p>}
  </div>;
 }
