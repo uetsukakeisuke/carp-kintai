@@ -88,7 +88,7 @@ export function ReceiptForm({today,managementPayDay}:{today:string;managementPay
   const fd=new FormData(form.current);fd.set('receipt',file);if(managementPayDay!==undefined)fd.set('expense_target_month',targetMonth);setError('');setSuccess('');
   start(async()=>{try{const r=await (managementPayDay===undefined?submitReceiptAction(fd):submitAdminReceiptAction(fd));if(!r.ok){setError(r.error??'申請できませんでした');return;}setSubmitted(n=>n+1);setSuccess(queue.length?'1件申請しました。次の領収書を確認してください。':'申請しました。管理者の承認待ちです。');nextReceipt()}catch{setError('申請できませんでした。履歴を確認してから再試行してください')}});
  }}>
-  {managementPayDay===undefined?<p className="sub">毎月末日23:59（日本時間）までの提出は当月分、翌月1日0:00以降は翌月分になります。領収書の日付と提出月は別です。</p>:<p className="sub">管理者本人の申請のみ、支給日までの前月領収書は前月精算にできます。実際の提出日はそのまま記録します。締済みの月は当月扱いです。</p>}
+  {managementPayDay===undefined?<p className="sub">毎月末日23:59（日本時間）までの提出は当月分、翌月1日0:00以降は翌月分になります。領収書の日付と提出月は別です。</p>:<p className="sub">管理者本人の経費・旅費交通費は、支給日までの前月領収書を前月精算にできます。旅費は下の「旅費・交通費」を選び、利用日・区間・実際の支払額を入力してください。実際の提出日はそのまま記録します。締済みの月は当月扱いです。</p>}
   <h2 style={{margin:'0 0 10px',fontSize:17}}>新しい申請</h2>
   <div role="group" aria-label="申請区分" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:14}}>
    <button type="button" aria-pressed={claimType==='expense'} className={'btn '+(claimType==='expense'?'primary':'')} disabled={busy} onClick={()=>{setClaimType('expense');setTravelKind('')}} style={{minHeight:48}}>経費</button>

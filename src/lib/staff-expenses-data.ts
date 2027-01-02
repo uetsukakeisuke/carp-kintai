@@ -51,7 +51,7 @@ export async function submitClaim(staffId:number,raw:Record<string,unknown>,file
   return {ok:true,id:r.id};
  });
 }
-export async function decideClaim(adminId:number,id:number,decision:'approved'|'rejected',month:string,reason:string){
+export async function decideClaim(adminId:number,id:number,decision:'approved'|'rejected',month:string,reason:string,closedAdminReview=false,priorAdminApprovalChecked=false,priorAdminApprovalMemo=''){
  if(!await claimsReady())return {ok:false,error:'経費精算は準備中です'};
  const today=jstParts().date;
  return sql.begin(async tx=>{
@@ -63,6 +63,7 @@ export async function decideClaim(adminId:number,id:number,decision:'approved'|'
    if(targetMonth&&month!==targetMonth)return {ok:false,error:'精算対象月は変更できません。申請の対象月を選択してください'};
    const [s]=await tx<{pay_day:number}[]>`select pay_day from settings where id=1`;
    if(!allowedPayMonth(month,today,s?.pay_day??10))return {ok:false,error:'締済みの月は選べません。今月または未支給の先月を選んでください'};
+   if(r.admin_pay_month&&(!priorAdminApprovalChecked||!priorAdminApprovalMemo.trim()))return {ok:false,error:'前月精算は実際の支払い・発行済み給与報告・経理記録に含まれていないことを確認し、照合メモを入力してください'};
    if(r.payment_kind==='personal'){
     const other=await tx`select id from staff_expense_claims where id<>${id} and (status='approved' or (status='pending' and payment_kind='company')) and receipt_date=${r.receipt_date} and amount=${r.amount} and payee_key=${r.payee_key} limit 1`;
     const old=await tx<{payee:string}[]>`select payee from expense_items where day=${r.receipt_date} and amount=${r.amount}`;
@@ -74,9 +75,15 @@ export async function decideClaim(adminId:number,id:number,decision:'approved'|'
     const other=await tx`select id from staff_expense_claims where id<>${id} and status='approved' and payment_kind='personal' and receipt_date=${r.receipt_date} and amount=${r.amount} and payee_key=${r.payee_key} limit 1`;
     if(other.length)return {ok:false,error:'同じ経費が個人立替として承認済みです。管理者が確認してください'};
    }
-  }else if(!reason.trim())return {ok:false,error:'差戻し理由を入力してください'};
+  }else {
+   if(!reason.trim())return {ok:false,error:'差戻し理由を入力してください'};
+   if(r.admin_pay_month){
+    const [s]=await tx<{pay_day:number}[]>`select pay_day from settings where id=1`;
+    if(!allowedPayMonth(r.admin_pay_month,today,s?.pay_day??10)&&!closedAdminReview)return {ok:false,error:'締済みの申請は実際の支払い・既発行の給与報告・経理記録に含まれていないことを確認してください'};
+   }
+  }
   await tx`update staff_expense_claims set status=${decision},pay_month=${decision==='approved'?month:null},decided_by=${adminId},decided_at=now(),reject_reason=${decision==='rejected'?reason.trim().slice(0,300):null} where id=${id} and status='pending'`;
-  await tx`insert into audit_log(actor_id,action,detail) values(${adminId},'staff_expense_decide',${tx.json({id,decision,month:decision==='approved'?month:null})})`;
+  await tx`insert into audit_log(actor_id,action,detail) values(${adminId},'staff_expense_decide',${tx.json({id,decision,month:decision==='approved'?month:null, ...(decision==='rejected'&&r.admin_pay_month?{admin_pay_month:r.admin_pay_month,reason:reason.trim().slice(0,300),existing_payment_report_checked:closedAdminReview}:decision==='approved'&&r.admin_pay_month?{admin_pay_month:r.admin_pay_month,prior_approval_checked:priorAdminApprovalChecked,reason:priorAdminApprovalMemo.trim().slice(0,300)}:{})})})`;
   return {ok:true};
  });
 }
