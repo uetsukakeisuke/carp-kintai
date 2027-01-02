@@ -1,13 +1,14 @@
 'use client';
 import { useEffect, useRef, useState, useTransition } from 'react';
-import { PAYMENT_METHOD_LABELS } from '@/lib/staff-expenses';
+import { adminReceiptPayMonth, PAYMENT_METHOD_LABELS } from '@/lib/staff-expenses';
 import { CATEGORIES, TRAVEL_KINDS } from '@/lib/expenses';
 import { shrinkImage } from '@/lib/shrink-image';
 import { BULK_LIMITS, importReceiptFiles } from '@/lib/receipt-bulk-import';
-import { submitReceiptAction } from './actions';
-export function ReceiptForm({today}:{today:string}){
+import { submitAdminReceiptAction, submitReceiptAction } from './actions';
+export function ReceiptForm({today,managementPayDay}:{today:string;managementPayDay?:number}){
  const [busy,start]=useTransition(),[file,setFile]=useState<File|null>(null),[preview,setPreview]=useState(''),[error,setError]=useState(''),[success,setSuccess]=useState(''),[kind,setKind]=useState('');
  const [values,setValues]=useState({date:today,payee:'',amount:''});
+ const targetMonth=managementPayDay===undefined?today.slice(0,7):adminReceiptPayMonth(values.date,today,managementPayDay);
  const [paymentMethod,setPaymentMethod]=useState('');
  const [cardHint,setCardHint]=useState(false),[cardChecked,setCardChecked]=useState(false);
  const [rotation,setRotation]=useState(0);
@@ -84,10 +85,10 @@ export function ReceiptForm({today}:{today:string}){
   if(reading){setError('読み取り完了までお待ちいただくか、読み取りを中止してください');return;}
   if(autoFields.length&&!confirmed){setError('自動入力した内容を領収書と照合してください');return;}
   if(cardHint&&!cardChecked){setError('カード決済の候補があります。個人立替か法人カード・会社払いか確認してください');return;}
-  const fd=new FormData(form.current);fd.set('receipt',file);setError('');setSuccess('');
-  start(async()=>{try{const r=await submitReceiptAction(fd);if(!r.ok){setError(r.error??'申請できませんでした');return;}setSubmitted(n=>n+1);setSuccess(queue.length?'1件申請しました。次の領収書を確認してください。':'申請しました。管理者の承認待ちです。');nextReceipt()}catch{setError('申請できませんでした。履歴を確認してから再試行してください')}});
+  const fd=new FormData(form.current);fd.set('receipt',file);if(managementPayDay!==undefined)fd.set('expense_target_month',targetMonth);setError('');setSuccess('');
+  start(async()=>{try{const r=await (managementPayDay===undefined?submitReceiptAction(fd):submitAdminReceiptAction(fd));if(!r.ok){setError(r.error??'申請できませんでした');return;}setSubmitted(n=>n+1);setSuccess(queue.length?'1件申請しました。次の領収書を確認してください。':'申請しました。管理者の承認待ちです。');nextReceipt()}catch{setError('申請できませんでした。履歴を確認してから再試行してください')}});
  }}>
-  <p className="sub">毎月末日23:59（日本時間）までの提出は当月分、翌月1日0:00以降は翌月分になります。領収書の日付と提出月は別です。</p>
+  {managementPayDay===undefined?<p className="sub">毎月末日23:59（日本時間）までの提出は当月分、翌月1日0:00以降は翌月分になります。領収書の日付と提出月は別です。</p>:<p className="sub">管理者本人の申請のみ、支給日までの前月領収書は前月精算にできます。実際の提出日はそのまま記録します。締済みの月は当月扱いです。</p>}
   <h2 style={{margin:'0 0 10px',fontSize:17}}>新しい申請</h2>
   <div role="group" aria-label="申請区分" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:14}}>
    <button type="button" aria-pressed={claimType==='expense'} className={'btn '+(claimType==='expense'?'primary':'')} disabled={busy} onClick={()=>{setClaimType('expense');setTravelKind('')}} style={{minHeight:48}}>経費</button>
@@ -123,6 +124,7 @@ export function ReceiptForm({today}:{today:string}){
   {preview&&<details open style={{border:'1px solid var(--line)',borderRadius:8,padding:10,margin:'8px 0'}}><summary style={{cursor:'pointer',fontWeight:600}}>画像添付済み・内容を確認</summary><div style={{height:250,overflow:'hidden',display:'grid',placeItems:'center'}}><img src={preview} alt="申請する領収書" style={{maxWidth:rotation%180?230:'100%',maxHeight:rotation%180?300:240,objectFit:'contain',transform:`rotate(${rotation}deg)`,display:'block'}}/></div><div style={{display:'flex',flexWrap:'wrap',gap:6}}><button type="button" className="btn" disabled={busy||reading||preparing||importing} onClick={()=>reread((rotation+270)%360)}>左90°で再読取</button><button type="button" className="btn" disabled={busy||reading||preparing||importing} onClick={()=>reread((rotation+90)%360)}>右90°で再読取</button><button type="button" className="btn" disabled={busy||reading||preparing||importing} onClick={()=>reread()}>自動で再読取</button></div><p className="sub">原本を保管し、金額・日付が読めることを確認してください。</p></details>}
   <div style={{display:'grid',gap:10,marginTop:12}}>
    <label>{claimType==='travel'?'利用日・領収書の日付':'領収書の日付'}<input type="date" name="receipt_date" value={values.date} onChange={e=>change('date',e.target.value)} max={today} required style={field}/></label>
+   {managementPayDay!==undefined&&<p className="card" role="status" style={{margin:0,padding:10}}><b>精算対象：{targetMonth}分</b>{targetMonth!==today.slice(0,7)&&'（管理者の前月精算）'}</p>}
    {claimType==='travel'&&<>
     <input type="hidden" name="category" value="旅費交通費"/>
     <label>区分<select name="travel_kind" value={travelKind} onChange={e=>setTravelKind(e.target.value)} required style={field}><option value="" disabled>交通手段・宿泊などを選択</option>{TRAVEL_KINDS.map(c=><option key={c}>{c}</option>)}</select></label>

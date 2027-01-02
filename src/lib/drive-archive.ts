@@ -38,12 +38,12 @@ const fileIdOk=(id:unknown)=>typeof id==='string'&&/^[A-Za-z0-9_-]{10,160}$/.tes
 
 async function receiptRows(id?:number){
  const cur=jstParts().date.slice(0,7);
- // The submission month is immutable from Jan 2027; December legacy uses actual JST acceptance.
+ // The admin date-based exception is fixed on submission; otherwise preserve immutable submission / legacy JST acceptance.
  return sql<ReceiptRow[]>`
  with source as (
   select c.id::int, c.staff_id, s.name as staff_name,
    exists(select 1 from staff n where n.id<>s.id and n.name=s.name) as duplicate_name,
-   coalesce(c.submission_month,to_char(c.created_at at time zone 'Asia/Tokyo','YYYY-MM')) as ym,
+   coalesce(c.admin_pay_month,c.submission_month,to_char(c.created_at at time zone 'Asia/Tokyo','YYYY-MM')) as ym,
    c.image_mime,c.image_hash,c.status,c.payment_kind,c.payment_method,
    concat_ws('|',c.image_hash,c.staff_id::text,c.status,c.payment_kind,coalesce(c.payment_method,'')) as fingerprint,
    a.drive_file_id,a.fingerprint as saved
